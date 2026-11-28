@@ -19,7 +19,7 @@ use crate::cache::{Cache, human_age, human_bytes};
 use crate::client::{Client, PAGE_TTL};
 use crate::games::{Category, Game};
 use crate::html::{Link, RenderOpts, Section};
-use crate::style::{ColorMode, St, Style, visible_width};
+use crate::style::{St, Style, visible_width};
 
 static PAGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static DECORATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -42,16 +42,6 @@ struct Cli {
     /// Wrap output at COLS columns (0 disables wrapping)
     #[arg(short = 'w', long, global = true, value_name = "COLS")]
     width: Option<usize>,
-
-    /// Color output: auto, always, or never
-    #[arg(
-        long,
-        global = true,
-        value_enum,
-        default_value = "auto",
-        value_name = "WHEN"
-    )]
-    color: ColorMode,
 
     /// Print formatted text without paging it
     #[arg(long, global = true)]
@@ -244,7 +234,7 @@ fn main() {
         None => 0,
     };
     let cfg = Cfg {
-        style: Style::new(cli.color),
+        style: Style::new(),
         width,
         links: cli.links,
         offline: cli.offline,

@@ -50,7 +50,6 @@ Options:
       --offline       Use only locally cached pages
       --refresh       Re-download pages instead of using the cache
       --links         Show link URLs after link text
-      --color <WHEN>  Color output: auto, always, or never [default: auto]
       --no-pager      Print formatted text without paging it
   -w, --width <COLS>  Wrap output at COLS columns (0 disables wrapping)
   -h, --help          Print help
