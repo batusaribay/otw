@@ -3,6 +3,7 @@ mod client;
 mod config;
 mod games;
 mod html;
+mod pager;
 mod style;
 
 use std::collections::VecDeque;
@@ -19,6 +20,9 @@ use crate::client::{Client, PAGE_TTL};
 use crate::games::{Category, Game};
 use crate::html::{Link, RenderOpts, Section};
 use crate::style::{ColorMode, St, Style, visible_width};
+
+static PAGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static DECORATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Parser)]
 #[command(name = "otw", version, about = "A Rust CLI for OverTheWire games")]
@@ -48,6 +52,10 @@ struct Cli {
         value_name = "WHEN"
     )]
     color: ColorMode,
+
+    /// Print formatted text without paging it
+    #[arg(long, global = true)]
+    no_pager: bool,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -243,6 +251,8 @@ fn main() {
         refresh: cli.refresh,
         credentials,
     };
+    PAGING.store(!cli.no_pager, Ordering::Relaxed);
+    DECORATED.store(cfg.style.ansi, Ordering::Relaxed);
     if let Err(error) = run(command, &cfg) {
         eprintln!("error: {error:#}");
         std::process::exit(1);
@@ -334,11 +344,25 @@ fn run(command: Command, cfg: &Cfg) -> Result<()> {
 }
 
 fn emit(text: &str) {
+    finish_output(if PAGING.load(Ordering::Relaxed) {
+        pager::page(text, DECORATED.load(Ordering::Relaxed))
+    } else {
+        write_stdout(text)
+    });
+}
+
+fn emit_direct(text: &str) {
+    finish_output(write_stdout(text));
+}
+
+fn write_stdout(text: &str) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
-    if let Err(error) = stdout
-        .write_all(text.as_bytes())
-        .and_then(|_| stdout.flush())
-    {
+    stdout.write_all(text.as_bytes())?;
+    stdout.flush()
+}
+
+fn finish_output(result: io::Result<()>) {
+    if let Err(error) = result {
         if error.kind() == io::ErrorKind::BrokenPipe {
             std::process::exit(0);
         }
@@ -349,7 +373,7 @@ fn emit(text: &str) {
 
 fn print_json<T: Serialize>(value: &T) -> Result<()> {
     let text = serde_json::to_string_pretty(value)?;
-    emit(&format!("{text}\n"));
+    emit_direct(&format!("{text}\n"));
     Ok(())
 }
 
@@ -1453,5 +1477,14 @@ mod tests {
         assert!(hit.before.chars().count() <= 71);
         assert!(hit.after.ends_with('…'));
         assert!(hit.after.chars().count() <= 121);
+    }
+
+    #[test]
+    fn paging_can_be_disabled() {
+        let cli = Cli::try_parse_from(["otw", "--no-pager", "games"]).unwrap();
+        assert!(cli.no_pager);
+
+        let cli = Cli::try_parse_from(["otw", "games"]).unwrap();
+        assert!(!cli.no_pager);
     }
 }

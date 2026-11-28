@@ -25,7 +25,9 @@ pages last a week and the manifest six hours, and stale copies are used when the
 network is unavailable. Search walks every level page, matches
 case-insensitively, and prints a snippet around the first hit in each level.
 Output is plain text, and every command that makes sense as data has a `--json`
-form.
+form. Long output is paged one screen at a time when stdout is a terminal:
+Enter shows the next page and `q` quits. Piped output is never paged;
+`--no-pager` or `NO_PAGER=1` disables it.
 
 ## Usage
 
@@ -49,6 +51,7 @@ Options:
       --refresh       Re-download pages instead of using the cache
       --links         Show link URLs after link text
       --color <WHEN>  Color output: auto, always, or never [default: auto]
+      --no-pager      Print formatted text without paging it
   -w, --width <COLS>  Wrap output at COLS columns (0 disables wrapping)
   -h, --help          Print help
   -V, --version       Print version
