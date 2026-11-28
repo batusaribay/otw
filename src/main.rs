@@ -217,14 +217,14 @@ fn main() {
         Ok(config) => config,
         Err(error) => {
             eprintln!("error: {error:#}");
-            std::process::exit(2);
+            std::process::exit(1);
         }
     };
     let credentials = match config::load_credentials() {
         Ok(credentials) => credentials,
         Err(error) => {
             eprintln!("error: {error:#}");
-            std::process::exit(2);
+            std::process::exit(1);
         }
     };
     let is_tty = style::stdout_is_tty();
@@ -1058,6 +1058,7 @@ fn cmd_search(
                 scope.spawn(move || {
                     let result = (|| -> Result<Option<Hit>> {
                         let raw = client.get(&target.path, PAGE_TTL)?;
+                        let raw = expand_includes(client, &raw, &target.path);
                         let page = html::parse_page(&raw);
                         Ok(find_hit(target, &page, regex))
                     })();
@@ -1171,6 +1172,23 @@ struct PageJson {
     text: String,
 }
 
+/// Level pages have no `<h1>`; the site builds their title in JavaScript.
+fn level_page_title(client: &Client, path: &str) -> Option<String> {
+    let mut parts = path.split('/');
+    if parts.next()? != "wargames" {
+        return None;
+    }
+    let key = parts.next()?;
+    let file = parts.next()?.strip_suffix(".html")?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let page: u32 = file.strip_prefix(key)?.parse().ok()?;
+    let games = games::load(client).ok()?;
+    let game = games.iter().find(|game| game.key == key)?;
+    Some(game.level_title(page))
+}
+
 fn include_regex() -> &'static regex::Regex {
     static REGEX: OnceLock<regex::Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
@@ -1240,10 +1258,15 @@ fn cmd_page(client: &Client, path: &str, cfg: &Cfg, json: bool) -> Result<()> {
 
     if json {
         let page = html::parse_page(&raw);
+        let title = if page.title.is_empty() {
+            level_page_title(client, &path).unwrap_or_default()
+        } else {
+            page.title
+        };
         return print_json(&PageJson {
             path: path.clone(),
             url: format!("{}/{}", client::BASE, path),
-            title: page.title,
+            title,
             sections: page.sections,
             links: page.links,
             text: page.text,

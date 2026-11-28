@@ -253,8 +253,8 @@ impl Game {
 
     /// Which account you need to be logged into in order to read this page.
     pub fn login_level(&self, page: u32) -> u32 {
-        if self.special {
-            if page == 0 { 1 } else { page }
+        if self.key == "natas" || self.special {
+            page
         } else if page == 0 {
             0
         } else {
@@ -388,8 +388,15 @@ fn parse_level_number(game: &Game, input: &str) -> Result<u32> {
 pub fn parse_level(game: &Game, input: &str) -> Result<u32> {
     let number = parse_level_number(game, input)?;
     let last = game.require_levels()?;
-    if number > last {
-        bail!("{} has levels 0-{} (got {number})", game.name, last);
+    let last_login = if game.key == "natas" {
+        last
+    } else if game.special {
+        last.saturating_add(1)
+    } else {
+        last.saturating_sub(1)
+    };
+    if number > last_login {
+        bail!("{} has levels 0-{last_login} (got {number})", game.name);
     }
     Ok(number)
 }
@@ -470,8 +477,13 @@ mod tests {
         assert!(bandit.ssh_command(3).unwrap().contains("bandit3@"));
 
         let krypton = game("krypton", true, 6);
-        assert_eq!(krypton.login_level(0), 1);
+        assert_eq!(krypton.login_level(0), 0);
         assert_eq!(krypton.login_level(2), 2);
+
+        let natas = game("natas", false, 34);
+        assert_eq!(natas.login_level(0), 0);
+        assert_eq!(natas.login_level(1), 1);
+        assert_eq!(natas.read_as(1).as_deref(), Some("natas1"));
     }
 
     #[test]
@@ -480,8 +492,13 @@ mod tests {
         for input in ["3", "bandit3", "level3", "level 3", "l3"] {
             assert_eq!(parse_level(&bandit, input).unwrap(), 3, "{input}");
         }
+        assert!(parse_level(&bandit, "34").is_err());
         assert!(parse_level(&bandit, "35").is_err());
         assert!(parse_level(&bandit, "nope").is_err());
+
+        let krypton = game("krypton", true, 6);
+        assert_eq!(parse_level(&krypton, "7").unwrap(), 7);
+        assert!(parse_level(&krypton, "8").is_err());
     }
 
     #[test]

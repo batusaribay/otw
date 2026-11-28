@@ -39,7 +39,7 @@ Commands:
   info    Show a game's overview and beginner notes
   levels  List the levels of a game
   level   Show the task for the level you are logged in as
-  ssh     Print or run the ssh command for a level
+  ssh     Print (or run) the ssh command for a level
   search  Search the notes of every level
   start   Show the suggested order for playing the games
   rules   Show the game rules
@@ -73,15 +73,27 @@ defaults to level 0. Natas is web based, so `otw ssh natas 3` prints its URL.
 
 ## Config
 
-Optional. Reads `~/.config/otw/config.toml` if present. Flags override the file;
-defaults apply otherwise.
+Optional. Reads `~/.config/otw/config.toml` if present, or
+`%APPDATA%\otw\config.toml` on Windows. Flags override the file; defaults
+apply otherwise.
 
 ```toml
 # Output width in columns. 0 disables wrapping.
 # width = 100
 ```
 
-## Install
+`otw level` also reads `~/.config/otw/credentials.toml`, or
+`%APPDATA%\otw\credentials.toml` on Windows, for the passwords it prints:
+
+```toml
+[bandit]
+0 = "starting password"
+3 = "level 3 password"
+```
+
+The file holds secrets; keep it private.
+
+## Installation
 
 **Requirements:** Rust 1.88+ and `git`.
 
