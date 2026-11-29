@@ -8,11 +8,11 @@ mod style;
 mod walkthrough;
 
 use std::collections::VecDeque;
-use std::io;
+use std::io::{self, IsTerminal, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde::Serialize;
 
@@ -104,6 +104,20 @@ enum Command {
         /// Print machine-readable JSON
         #[arg(long)]
         json: bool,
+    },
+
+    /// Save, list, or remove level passwords
+    #[command(alias = "password")]
+    Pass {
+        /// Game name, e.g. bandit
+        game: String,
+        /// Level you are logged in as (default: list saved levels)
+        level: Option<String>,
+        /// Password to save. Reads stdin when omitted.
+        password: Option<String>,
+        /// Remove the saved password
+        #[arg(long, conflicts_with = "password")]
+        remove: bool,
     },
 
     /// Search the notes of every level
@@ -287,6 +301,12 @@ fn run(command: Command, cfg: &Cfg) -> Result<()> {
             let games = games::load(&client)?;
             cmd_walkthrough(&games, &game, level.as_deref(), url, json, cfg)
         }
+        Command::Pass {
+            game,
+            level,
+            password,
+            remove,
+        } => cmd_pass(&game, level.as_deref(), password.as_deref(), remove),
         Command::Search {
             query,
             game,
@@ -864,6 +884,85 @@ fn cmd_walkthrough(
     }
     emit(&out);
     Ok(())
+}
+
+fn cmd_pass(name: &str, level: Option<&str>, password: Option<&str>, remove: bool) -> Result<()> {
+    let key = name.trim().to_ascii_lowercase();
+    let game = games::META
+        .iter()
+        .find(|meta| meta.key == key)
+        .ok_or_else(|| {
+            anyhow!(
+                "unknown game '{name}'\navailable games: {}",
+                games::META
+                    .iter()
+                    .map(|meta| meta.key)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })?;
+    let mut credentials = config::load_credentials()?;
+
+    let Some(level) = level else {
+        let levels = credentials.levels(game.key);
+        if levels.is_empty() {
+            emit(&format!("No saved passwords for {}.\n", game.name));
+        } else {
+            let list = levels
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            emit(&format!(
+                "{} saved level(s) for {}: {list}\n",
+                levels.len(),
+                game.name
+            ));
+        }
+        return Ok(());
+    };
+
+    let level = games::parse_level_value(game.key, level).ok_or_else(|| {
+        anyhow!(
+            "invalid level '{level}' for {} (expected a number, e.g. 3)",
+            game.name
+        )
+    })?;
+
+    if remove {
+        if !credentials.remove(game.key, level) {
+            bail!("no saved password for {} level {level}", game.name);
+        }
+        config::save_credentials(&credentials)?;
+        emit(&format!("Removed {} level {level}.\n", game.name));
+        return Ok(());
+    }
+
+    let password = match password {
+        Some(value) => value.to_string(),
+        None => read_password(game.key, level)?,
+    };
+    if password.is_empty() {
+        bail!("the password is empty");
+    }
+    if password.chars().any(char::is_control) {
+        bail!("the password contains a control character");
+    }
+
+    credentials.set(game.key, level, &password);
+    config::save_credentials(&credentials)?;
+    emit(&format!("Saved {} level {level}.\n", game.name));
+    Ok(())
+}
+
+fn read_password(key: &str, level: u32) -> Result<String> {
+    if io::stdin().is_terminal() {
+        eprint!("Password for {key}{level}: ");
+        io::stderr().flush()?;
+    }
+    let mut input = String::new();
+    io::stdin().read_line(&mut input)?;
+    Ok(input.trim_end_matches(['\r', '\n']).to_string())
 }
 
 fn cmd_start(cfg: &Cfg) {
@@ -1598,6 +1697,26 @@ mod tests {
         assert!(hit.before.chars().count() <= 71);
         assert!(hit.after.ends_with('…'));
         assert!(hit.after.chars().count() <= 121);
+    }
+
+    #[test]
+    fn parses_password_commands() {
+        let cli = Cli::try_parse_from(["otw", "pass", "bandit", "3", "secret"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Pass {
+                game,
+                level: Some(level),
+                password: Some(password),
+                remove: false
+            }) if game == "bandit" && level == "3" && password == "secret"
+        ));
+        let cli = Cli::try_parse_from(["otw", "pass", "bandit"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Pass { level: None, .. })
+        ));
+        assert!(Cli::try_parse_from(["otw", "pass", "bandit", "3", "secret", "--remove"]).is_err());
     }
 
     #[test]

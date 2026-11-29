@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -12,7 +13,7 @@ pub struct Config {
     pub width: Option<usize>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 pub struct Credentials {
     #[serde(flatten)]
     games: BTreeMap<String, BTreeMap<String, String>>,
@@ -24,6 +25,44 @@ impl Credentials {
             .get(game)
             .and_then(|levels| levels.get(&level.to_string()))
             .map(String::as_str)
+    }
+
+    pub fn set(&mut self, game: &str, level: u32, password: &str) {
+        self.games
+            .entry(game.to_string())
+            .or_default()
+            .insert(level.to_string(), password.to_string());
+    }
+
+    pub fn remove(&mut self, game: &str, level: u32) -> bool {
+        let mut empty = false;
+        let removed = match self.games.get_mut(game) {
+            Some(levels) => {
+                let removed = levels.remove(&level.to_string()).is_some();
+                empty = levels.is_empty();
+                removed
+            }
+            None => false,
+        };
+        if empty {
+            self.games.remove(game);
+        }
+        removed
+    }
+
+    pub fn levels(&self, game: &str) -> Vec<u32> {
+        let mut levels: Vec<u32> = self
+            .games
+            .get(game)
+            .map(|levels| {
+                levels
+                    .keys()
+                    .filter_map(|level| level.parse().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        levels.sort_unstable();
+        levels
     }
 }
 
@@ -53,6 +92,49 @@ pub fn load_credentials() -> Result<Credentials> {
         }
     };
     toml::from_str(&text).with_context(|| format!("could not parse {}", path.display()))
+}
+
+pub fn save_credentials(credentials: &Credentials) -> Result<()> {
+    let path = credentials_path();
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).with_context(|| format!("could not create {}", parent.display()))?;
+    let text =
+        toml::to_string_pretty(credentials).context("could not serialize the credentials file")?;
+    let temp = parent.join(format!(".credentials.toml.{}.tmp", std::process::id()));
+
+    let mut options = fs::OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let write = (|| -> Result<()> {
+        let mut file = options
+            .open(&temp)
+            .with_context(|| format!("could not create {}", temp.display()))?;
+        file.write_all(text.as_bytes())
+            .with_context(|| format!("could not write {}", temp.display()))?;
+        file.flush()?;
+        Ok(())
+    })();
+    if let Err(error) = write {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
+
+    #[cfg(windows)]
+    if path.exists() {
+        let _ = fs::remove_file(&path);
+    }
+    if let Err(error) = fs::rename(&temp, &path) {
+        let _ = fs::remove_file(&temp);
+        return Err(error).with_context(|| format!("could not replace {}", path.display()));
+    }
+    Ok(())
 }
 
 pub fn config_path() -> PathBuf {
@@ -113,5 +195,26 @@ mod tests {
         assert_eq!(credentials.password("bandit", 1), Some("two"));
         assert_eq!(credentials.password("bandit", 2), None);
         assert_eq!(credentials.password("natas", 0), None);
+    }
+
+    #[test]
+    fn saves_and_removes_passwords() {
+        let mut credentials = Credentials::default();
+        credentials.set("bandit", 3, "secret");
+        assert_eq!(credentials.password("bandit", 3), Some("secret"));
+        assert_eq!(credentials.levels("bandit"), vec![3]);
+
+        let text = toml::to_string_pretty(&credentials).unwrap();
+        assert!(text.contains("[bandit]"), "{text}");
+        assert!(text.contains("3 = \"secret\""), "{text}");
+
+        assert!(credentials.remove("bandit", 3));
+        assert!(!credentials.remove("bandit", 3));
+        assert!(credentials.levels("bandit").is_empty());
+        assert!(
+            !toml::to_string_pretty(&credentials)
+                .unwrap()
+                .contains("bandit")
+        );
     }
 }

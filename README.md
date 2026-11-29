@@ -39,11 +39,12 @@ Commands:
   info         Show a game's overview and beginner notes
   level        Show the task for the level you are logged in as
   walkthrough  Read a walkthrough from mayadevbe.me
+  pass         Save, list, or remove level passwords
   search       Search the notes of every level
   start        Show the suggested order for playing the games
   rules        Show the game rules
   page         Render any page from overthewire.org
-  cache   Inspect or manage the local page cache
+  cache        Inspect or manage the local page cache
 
 Options:
       --offline       Use only locally cached pages
@@ -61,6 +62,7 @@ Options:
 otw games
 otw level bandit 3
 otw walkthrough bandit 3
+otw pass bandit 3
 otw search cron --game bandit
 otw --offline level bandit 30
 otw cache fetch --all
@@ -71,6 +73,10 @@ otw cache fetch --all
 Game names are case-insensitive. Levels accept `4`, `bandit4`, `level4`, or
 `l4`. `level` takes the level you are logged in as; with no level it shows
 level 0.
+
+`otw pass <game> <level> [PASSWORD]` saves a password for `otw level` to print.
+With no password it prompts, or reads stdin when piped. `otw pass <game>` lists
+saved levels, and `--remove` deletes one.
 
 ## Walkthroughs
 
@@ -126,7 +132,8 @@ Without `--width` or this setting, output wraps at the terminal width, at most
 3 = "level 3 password"
 ```
 
-The file holds secrets; keep it private.
+The file holds secrets; keep it private. `otw pass` writes it atomically and
+sets mode 0600 on Unix.
 
 ## Installation
 

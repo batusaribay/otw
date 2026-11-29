@@ -364,23 +364,25 @@ impl Game {
 }
 
 fn parse_level_number(game: &Game, input: &str) -> Result<u32> {
-    let raw = input.trim();
-    let lower = raw.to_ascii_lowercase();
-    let number = if let Ok(number) = raw.parse::<u32>() {
-        Some(number)
-    } else {
-        [game.key.as_str(), "level", "l"].iter().find_map(|prefix| {
-            lower
-                .strip_prefix(prefix)
-                .and_then(|rest| rest.trim_start_matches(['-', '_', ' ']).parse::<u32>().ok())
-        })
-    };
-
-    number.ok_or_else(|| {
+    parse_level_value(&game.key, input).ok_or_else(|| {
         anyhow::anyhow!(
             "invalid level '{input}' for {} (expected a number, e.g. 3)",
             game.name
         )
+    })
+}
+
+/// Accept `3`, `bandit3`, `level3`, `level 3`, and `l3`.
+pub fn parse_level_value(key: &str, input: &str) -> Option<u32> {
+    let raw = input.trim();
+    let lower = raw.to_ascii_lowercase();
+    if let Ok(number) = raw.parse::<u32>() {
+        return Some(number);
+    }
+    [key, "level", "l"].iter().find_map(|prefix| {
+        lower
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.trim_start_matches(['-', '_', ' ']).parse::<u32>().ok())
     })
 }
 
@@ -530,6 +532,14 @@ mod tests {
         assert!(empty.level_range().is_err());
         assert!(empty.task_page(0).is_err());
         assert_eq!(empty.levels_label(), "-");
+    }
+
+    #[test]
+    fn parses_level_values_without_a_game() {
+        assert_eq!(parse_level_value("bandit", "3"), Some(3));
+        assert_eq!(parse_level_value("bandit", "bandit3"), Some(3));
+        assert_eq!(parse_level_value("bandit", "level 3"), Some(3));
+        assert_eq!(parse_level_value("bandit", "nope"), None);
     }
 
     #[test]
