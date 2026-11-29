@@ -116,7 +116,7 @@ enum Command {
         /// Password to save. Reads stdin when omitted.
         password: Option<String>,
         /// Remove the saved password
-        #[arg(long, conflicts_with = "password")]
+        #[arg(long, conflicts_with = "password", requires = "level")]
         remove: bool,
     },
 
@@ -1717,6 +1717,7 @@ mod tests {
             Some(Command::Pass { level: None, .. })
         ));
         assert!(Cli::try_parse_from(["otw", "pass", "bandit", "3", "secret", "--remove"]).is_err());
+        assert!(Cli::try_parse_from(["otw", "pass", "bandit", "--remove"]).is_err());
     }
 
     #[test]
