@@ -3,11 +3,11 @@ mod client;
 mod config;
 mod games;
 mod html;
-mod pager;
+mod output;
 mod style;
 
 use std::collections::VecDeque;
-use std::io::{self, Write};
+use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -21,7 +21,7 @@ use crate::games::{Category, Game};
 use crate::html::{Link, RenderOpts, Section};
 use crate::style::{St, Style, visible_width};
 
-static PAGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static MODE: OnceLock<output::Mode> = OnceLock::new();
 static DECORATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Parser)]
@@ -43,9 +43,17 @@ struct Cli {
     #[arg(short = 'w', long, global = true, value_name = "COLS")]
     width: Option<usize>,
 
-    /// Print formatted text without paging it
-    #[arg(long, global = true)]
-    no_pager: bool,
+    /// Page long output through less
+    #[arg(long, global = true, conflicts_with_all = ["editor", "slow"])]
+    pager: bool,
+
+    /// Open output in $EDITOR
+    #[arg(long, global = true, conflicts_with_all = ["pager", "slow"])]
+    editor: bool,
+
+    /// Print output at 1200 characters per minute
+    #[arg(long, global = true, conflicts_with_all = ["pager", "editor"])]
+    slow: bool,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -241,8 +249,15 @@ fn main() {
         refresh: cli.refresh,
         credentials,
     };
-    PAGING.store(!cli.no_pager, Ordering::Relaxed);
-    DECORATED.store(cfg.style.ansi, Ordering::Relaxed);
+    let mode = match output::Mode::resolve(cli.pager, cli.editor, cli.slow) {
+        Ok(mode) => mode,
+        Err(error) => {
+            eprintln!("error: {error}");
+            std::process::exit(2);
+        }
+    };
+    let _ = MODE.set(mode);
+    DECORATED.store(cfg.style.ansi && mode.decorated(), Ordering::Relaxed);
     if let Err(error) = run(command, &cfg) {
         eprintln!("error: {error:#}");
         std::process::exit(1);
@@ -334,21 +349,12 @@ fn run(command: Command, cfg: &Cfg) -> Result<()> {
 }
 
 fn emit(text: &str) {
-    finish_output(if PAGING.load(Ordering::Relaxed) {
-        pager::page(text, DECORATED.load(Ordering::Relaxed))
-    } else {
-        write_stdout(text)
-    });
+    let mode = MODE.get().copied().unwrap_or(output::Mode::Stdout);
+    finish_output(output::write(text, mode));
 }
 
 fn emit_direct(text: &str) {
-    finish_output(write_stdout(text));
-}
-
-fn write_stdout(text: &str) -> io::Result<()> {
-    let mut stdout = io::stdout().lock();
-    stdout.write_all(text.as_bytes())?;
-    stdout.flush()
+    finish_output(output::write(text, output::Mode::Stdout));
 }
 
 fn finish_output(result: io::Result<()>) {
@@ -1493,11 +1499,9 @@ mod tests {
     }
 
     #[test]
-    fn paging_can_be_disabled() {
-        let cli = Cli::try_parse_from(["otw", "--no-pager", "games"]).unwrap();
-        assert!(cli.no_pager);
-
-        let cli = Cli::try_parse_from(["otw", "games"]).unwrap();
-        assert!(!cli.no_pager);
+    fn output_modes_conflict() {
+        assert!(Cli::try_parse_from(["otw", "--pager", "--editor", "games"]).is_err());
+        assert!(Cli::try_parse_from(["otw", "--slow", "games"]).is_ok());
+        assert!(Cli::try_parse_from(["otw", "games"]).is_ok());
     }
 }
