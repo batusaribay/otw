@@ -69,6 +69,16 @@ fn h1_selector() -> &'static Selector {
     SELECTOR.get_or_init(|| Selector::parse("h1").unwrap())
 }
 
+fn article_selector() -> &'static Selector {
+    static SELECTOR: OnceLock<Selector> = OnceLock::new();
+    SELECTOR.get_or_init(|| Selector::parse("article.markdown").unwrap())
+}
+
+fn pre_selector() -> &'static Selector {
+    static SELECTOR: OnceLock<Selector> = OnceLock::new();
+    SELECTOR.get_or_init(|| Selector::parse("pre").unwrap())
+}
+
 fn link_selector() -> &'static Selector {
     static SELECTOR: OnceLock<Selector> = OnceLock::new();
     SELECTOR.get_or_init(|| Selector::parse("a[href]").unwrap())
@@ -92,6 +102,27 @@ pub fn render_page(html: &str, opts: &RenderOpts) -> String {
     };
     let mut renderer = Renderer::new(opts);
     renderer.render_element(main);
+    let rendered = renderer.finish();
+    if opts.style.ansi {
+        rendered
+    } else {
+        clean_controls(&rendered)
+    }
+}
+
+/// Render a blog article body. MayADevBe walkthroughs have no `main#content`,
+/// so the article element is used instead.
+pub fn render_article(html: &str, opts: &RenderOpts) -> String {
+    let document = Html::parse_document(html);
+    let root = document
+        .select(article_selector())
+        .next()
+        .or_else(|| document.select(main_selector()).next());
+    let Some(root) = root else {
+        return String::new();
+    };
+    let mut renderer = Renderer::new(opts);
+    renderer.render_element(root);
     let rendered = renderer.finish();
     if opts.style.ansi {
         rendered
@@ -389,7 +420,20 @@ impl Renderer {
                     }
                 }
             }
-            "table" => self.render_table(element),
+            "table" => {
+                if element
+                    .value()
+                    .has_class("lntable", scraper::CaseSensitivity::CaseSensitive)
+                {
+                    // Chroma puts line numbers in one cell and the code in the
+                    // next, so render only the code block.
+                    if let Some(pre) = element.select(pre_selector()).last() {
+                        self.render_pre(pre);
+                    }
+                } else {
+                    self.render_table(element);
+                }
+            }
             _ => self.render_children(element),
         }
     }
@@ -841,6 +885,37 @@ mod tests {
         assert!(text.contains("safe[31mred"), "{text:?}");
         assert!(text.contains("a[32mb"), "{text:?}");
         assert!(text.contains("\u{1b}[1m"), "{text:?}");
+    }
+
+    #[test]
+    fn renders_blog_articles_without_chroma_line_numbers() {
+        let html = r#"
+            <html><body><main id="content"></main>
+              <article class="markdown">
+                <h2>Solution</h2>
+                <div class="highlight"><div class="chroma"><table class="lntable"><tr>
+                  <td class="lntd"><pre><code><span class="lnt">1
+</span><span class="lnt">2
+</span></code></pre></td>
+                  <td class="lntd"><pre><code class="language-bash"><span class="line">cat "spaces in this filename"
+</span><span class="line">the password
+</span></code></pre></td>
+                </tr></table></div></div>
+              </article>
+            </body></html>
+        "#;
+        let text = render_article(
+            html,
+            &RenderOpts {
+                width: 80,
+                style: Style::PLAIN,
+                links: false,
+            },
+        );
+        assert!(text.contains("Solution"), "{text}");
+        assert!(text.contains("cat \"spaces in this filename\""), "{text}");
+        assert!(text.contains("the password"), "{text}");
+        assert!(!text.contains("1\n2"), "{text}");
     }
 
     #[test]

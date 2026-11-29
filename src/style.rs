@@ -83,10 +83,6 @@ pub fn terminal_width() -> usize {
         .unwrap_or(100)
 }
 
-pub fn stdout_is_tty() -> bool {
-    std::io::stdout().is_terminal()
-}
-
 pub fn stderr_is_tty() -> bool {
     std::io::stderr().is_terminal()
 }

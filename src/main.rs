@@ -5,6 +5,7 @@ mod games;
 mod html;
 mod output;
 mod style;
+mod walkthrough;
 
 use std::collections::VecDeque;
 use std::io;
@@ -22,7 +23,6 @@ use crate::html::{Link, RenderOpts, Section};
 use crate::style::{St, Style, visible_width};
 
 static MODE: OnceLock<output::Mode> = OnceLock::new();
-static DECORATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Parser)]
 #[command(name = "otw", version, about = "A Rust CLI for OverTheWire games")]
@@ -79,16 +79,6 @@ enum Command {
         json: bool,
     },
 
-    /// List the levels of a game
-    #[command(alias = "ls")]
-    Levels {
-        /// Game name, e.g. bandit
-        game: String,
-        /// Print machine-readable JSON
-        #[arg(long)]
-        json: bool,
-    },
-
     /// Show the task for the level you are logged in as
     #[command(alias = "l")]
     Level {
@@ -101,16 +91,19 @@ enum Command {
         json: bool,
     },
 
-    /// Print (or run) the ssh command for a level
-    #[command(alias = "connect")]
-    Ssh {
+    /// Read a walkthrough from mayadevbe.me
+    #[command(alias = "wt")]
+    Walkthrough {
         /// Game name, e.g. bandit
         game: String,
-        /// Level to log in as (default: 0)
+        /// Level you are logged in as (default: 0)
         level: Option<String>,
-        /// Actually start ssh (web games open a browser)
+        /// Print the walkthrough URL only
+        #[arg(long, conflicts_with = "json")]
+        url: bool,
+        /// Print machine-readable JSON
         #[arg(long)]
-        run: bool,
+        json: bool,
     },
 
     /// Search the notes of every level
@@ -173,7 +166,7 @@ enum CacheCommand {
     Fetch {
         /// Games to cache, e.g. bandit natas (default: all games with levels)
         games: Vec<String>,
-        /// Cache every game with levels
+        /// Cache every game with levels, plus the rules and walkthroughs
         #[arg(long)]
         all: bool,
         /// Parallel downloads
@@ -235,20 +228,6 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let is_tty = style::stdout_is_tty();
-    let width = match cli.width.or(config.width) {
-        Some(width) => width,
-        None if is_tty => style::terminal_width().clamp(40, 100),
-        None => 0,
-    };
-    let cfg = Cfg {
-        style: Style::new(),
-        width,
-        links: cli.links,
-        offline: cli.offline,
-        refresh: cli.refresh,
-        credentials,
-    };
     let mode = match output::Mode::resolve(cli.pager, cli.editor, cli.slow) {
         Ok(mode) => mode,
         Err(error) => {
@@ -256,8 +235,25 @@ fn main() {
             std::process::exit(2);
         }
     };
+    // Wrap prose in every mode. When stdout is a pipe, terminal_size still
+    // finds the size through stderr or stdin; without a terminal, use 100.
+    let width = match cli.width.or(config.width) {
+        Some(width) => width,
+        None => style::terminal_width().clamp(20, 100),
+    };
+    let cfg = Cfg {
+        style: if mode.decorated() {
+            Style::new()
+        } else {
+            Style::PLAIN
+        },
+        width,
+        links: cli.links,
+        offline: cli.offline,
+        refresh: cli.refresh,
+        credentials,
+    };
     let _ = MODE.set(mode);
-    DECORATED.store(cfg.style.ansi && mode.decorated(), Ordering::Relaxed);
     if let Err(error) = run(command, &cfg) {
         eprintln!("error: {error:#}");
         std::process::exit(1);
@@ -276,20 +272,20 @@ fn run(command: Command, cfg: &Cfg) -> Result<()> {
             let games = games::load(&client)?;
             cmd_info(&client, &games, &game, cfg, json)
         }
-        Command::Levels { game, json } => {
-            let client = Client::new(cfg.offline, cfg.refresh)?;
-            let games = games::load(&client)?;
-            cmd_levels(&games, &game, cfg, json)
-        }
         Command::Level { game, level, json } => {
             let client = Client::new(cfg.offline, cfg.refresh)?;
             let games = games::load(&client)?;
             cmd_level(&client, &games, &game, level.as_deref(), cfg, json)
         }
-        Command::Ssh { game, level, run } => {
+        Command::Walkthrough {
+            game,
+            level,
+            url,
+            json,
+        } => {
             let client = Client::new(cfg.offline, cfg.refresh)?;
             let games = games::load(&client)?;
-            cmd_ssh(&games, &game, level.as_deref(), run)
+            cmd_walkthrough(&games, &game, level.as_deref(), url, json, cfg)
         }
         Command::Search {
             query,
@@ -374,11 +370,46 @@ fn print_json<T: Serialize>(value: &T) -> Result<()> {
 }
 
 fn footer_row(cfg: &Cfg, label: &str, value: &str) -> String {
-    format!(
-        "{} {}\n",
-        cfg.style.paint(St::Dim, &format!("{label:<9}")),
-        value
-    )
+    let padded = format!("{label:<9}");
+    if cfg.width == 0 || 10 + visible_width(value) <= cfg.width {
+        return format!("{} {value}\n", cfg.style.paint(St::Dim, &padded));
+    }
+    let mut out = String::new();
+    out.push_str(&cfg.style.paint(St::Dim, label.trim()));
+    out.push('\n');
+    for line in wrap_text(value, cfg.width.saturating_sub(2)) {
+        out.push_str("  ");
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
+}
+
+/// Wrap plain text to a visible width, keeping words whole.
+fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut line_width = 0usize;
+    for word in text.split_whitespace() {
+        let word_width = visible_width(word);
+        if line.is_empty() {
+            line.push_str(word);
+            line_width = word_width;
+        } else if line_width + 1 + word_width <= width {
+            line.push(' ');
+            line.push_str(word);
+            line_width += 1 + word_width;
+        } else {
+            lines.push(std::mem::take(&mut line));
+            line.push_str(word);
+            line_width = word_width;
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
 }
 
 fn section_heading(cfg: &Cfg, text: &str) -> String {
@@ -547,66 +578,6 @@ fn cmd_info(client: &Client, games: &[Game], name: &str, cfg: &Cfg, json: bool) 
         out.push_str(&footer_row(cfg, "Levels", &game.levels_label()));
     }
 
-    emit(&out);
-    Ok(())
-}
-
-#[derive(Serialize)]
-struct LevelItem {
-    level: u32,
-    page: u32,
-    title: String,
-    url: String,
-}
-
-#[derive(Serialize)]
-struct LevelsJson {
-    key: String,
-    name: String,
-    last_level: u32,
-    levels: Vec<LevelItem>,
-}
-
-fn cmd_levels(games: &[Game], name: &str, cfg: &Cfg, json: bool) -> Result<()> {
-    let game = Game::find(games, name)?;
-    let range = game.level_range()?;
-    let last = *range.end();
-
-    if json {
-        let levels = (0..=last)
-            .map(|level| {
-                let page = game.task_page(level).expect("level range is valid");
-                LevelItem {
-                    level,
-                    page,
-                    title: game.level_title(page),
-                    url: game.level_url(page),
-                }
-            })
-            .collect();
-        return print_json(&LevelsJson {
-            key: game.key.clone(),
-            name: game.name.clone(),
-            last_level: last,
-            levels,
-        });
-    }
-
-    let width = last.to_string().len();
-    let mut out = String::new();
-    out.push_str(&cfg.style.paint(St::Accent, &game.name));
-    out.push_str(
-        &cfg.style
-            .paint(St::Dim, &format!(" · {} levels (0-{last})\n\n", last + 1)),
-    );
-    for level in 0..=last {
-        let page = game.task_page(level).expect("level range is valid");
-        out.push_str(&format!(
-            "  {}  {}\n",
-            cfg.style.paint(St::Dim, &format!("{level:>width$}")),
-            game.level_title(page)
-        ));
-    }
     emit(&out);
     Ok(())
 }
@@ -801,66 +772,98 @@ fn show_level(
     Ok(())
 }
 
-fn cmd_ssh(games: &[Game], name: &str, level: Option<&str>, run: bool) -> Result<()> {
+#[derive(Serialize)]
+struct WalkthroughJson {
+    game: String,
+    name: String,
+    level: u32,
+    page: u32,
+    title: String,
+    url: String,
+    text: String,
+}
+
+fn cmd_walkthrough(
+    games: &[Game],
+    name: &str,
+    level: Option<&str>,
+    url_only: bool,
+    json: bool,
+    cfg: &Cfg,
+) -> Result<()> {
     let game = Game::find(games, name)?;
-    let login_level = match level {
-        Some(level) => games::parse_level(game, level)?,
+    if !walkthrough::supported(game) {
+        bail!(
+            "no walkthrough source for {} (available for {})",
+            game.name,
+            walkthrough::GAMES
+        );
+    }
+    let level_number = match level {
+        Some(level) => games::parse_task_level(game, level)?,
         None => 0,
     };
+    let page = game.task_page(level_number)?;
+    let url = walkthrough::url(game, page).expect("supported game has a walkthrough URL");
 
-    if let Some(argv) = game.ssh_argv(login_level) {
-        if run {
-            let status = std::process::Command::new("ssh")
-                .args(&argv)
-                .status()
-                .context("could not start ssh")?;
-            std::process::exit(status.code().unwrap_or(1));
-        }
-        emit(&format!("ssh {}\n", argv.join(" ")));
+    if url_only {
+        emit(&format!("{url}\n"));
         return Ok(());
     }
 
-    if let Some(url) = game.web_url(login_level) {
-        if run {
-            let status = open_browser(&url)?;
-            if !status.success() {
-                bail!("the browser command failed");
-            }
-        } else {
-            emit(&format!("{url}\n"));
-        }
-        return Ok(());
+    let raw = walkthrough::load(game, page, cfg.offline, cfg.refresh)?;
+    let title = game.level_title(page);
+    let text = html::render_article(
+        &raw,
+        &RenderOpts {
+            width: cfg.width,
+            style: Style::PLAIN,
+            links: cfg.links,
+        },
+    );
+    if text.is_empty() {
+        bail!("the walkthrough at {url} has no readable content");
     }
 
-    bail!(
-        "{} has no online server\nit is a released game: see: otw info {}",
-        game.name,
-        game.key
-    )
-}
+    if json {
+        return print_json(&WalkthroughJson {
+            game: game.key.clone(),
+            name: game.name.clone(),
+            level: level_number,
+            page,
+            title,
+            url,
+            text,
+        });
+    }
 
-#[cfg(target_os = "windows")]
-fn open_browser(url: &str) -> Result<std::process::ExitStatus> {
-    std::process::Command::new("rundll32")
-        .args(["url.dll,FileProtocolHandler", url])
-        .status()
-        .context("could not open a browser")
-}
-
-#[cfg(target_os = "macos")]
-fn open_browser(url: &str) -> Result<std::process::ExitStatus> {
-    std::process::Command::new("open")
-        .arg(url)
-        .status()
-        .context("could not open a browser")
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-fn open_browser(url: &str) -> Result<std::process::ExitStatus> {
-    std::process::Command::new("xdg-open")
-        .arg(url)
-        .status()
-        .context("could not open a browser (xdg-open)")
+    let body = if cfg.style.ansi {
+        html::render_article(&raw, &cfg.render_opts())
+    } else {
+        text
+    };
+    let credit = format!("walkthrough by MayADevBe · {url}");
+    let mut out = String::new();
+    out.push_str(&cfg.style.paint(St::Accent, &game.name));
+    out.push_str(&cfg.style.paint(St::Dim, " · "));
+    out.push_str(&cfg.style.paint(St::Bold, &title));
+    out.push('\n');
+    if cfg.width == 0 || visible_width(&credit) <= cfg.width {
+        out.push_str(&cfg.style.paint(St::Dim, &credit));
+        out.push('\n');
+    } else {
+        out.push_str(&cfg.style.paint(St::Dim, "walkthrough by MayADevBe"));
+        out.push('\n');
+        out.push_str(&cfg.style.paint(St::Dim, &url));
+        out.push('\n');
+    }
+    out.push('\n');
+    out.push_str(&body);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    emit(&out);
+    Ok(())
 }
 
 fn cmd_start(cfg: &Cfg) {
@@ -889,12 +892,27 @@ fn cmd_start(cfg: &Cfg) {
         ),
     ];
     for (index, (game, note)) in steps.iter().enumerate() {
-        out.push_str(&format!(
-            "  {}  {:<10} {}\n",
-            cfg.style.paint(St::Dim, &format!("{}.", index + 1)),
+        let number = format!("{}.", index + 1);
+        let prefix = format!(
+            "  {}  {:<10} ",
+            cfg.style.paint(St::Dim, &number),
             cfg.style.paint(St::Accent, game),
-            note
-        ));
+        );
+        let indent = 2 + visible_width(&number) + 2 + game.len().max(10) + 1;
+        let lines = if cfg.width == 0 {
+            vec![note.to_string()]
+        } else {
+            wrap_text(note, cfg.width.saturating_sub(indent))
+        };
+        for (position, line) in lines.iter().enumerate() {
+            if position == 0 {
+                out.push_str(&prefix);
+            } else {
+                out.push_str(&" ".repeat(indent));
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
     }
     emit(&out);
 }
@@ -1151,7 +1169,13 @@ fn cmd_search(
         ));
 
         let line = format!("{}{}{}", hit.before, hit.matched, hit.after);
-        out.push_str(&format!("    {line}\n"));
+        if cfg.width == 0 {
+            out.push_str(&format!("    {line}\n"));
+        } else {
+            for piece in wrap_text(&line, cfg.width.saturating_sub(4)) {
+                out.push_str(&format!("    {piece}\n"));
+            }
+        }
     }
 
     if found_count > hits.len() {
@@ -1373,6 +1397,9 @@ fn cmd_cache(command: CacheCommand, cfg: &Cfg) -> Result<()> {
             };
 
             let mut targets: Vec<String> = Vec::new();
+            if games.is_empty() {
+                targets.push("rules/".to_string());
+            }
             for game in &wanted {
                 targets.push(game.info_path());
                 if let Some(last) = game.last {
@@ -1444,15 +1471,90 @@ fn cmd_cache(command: CacheCommand, cfg: &Cfg) -> Result<()> {
             if failures.len() > 3 {
                 eprintln!("warning: {} more pages failed", failures.len() - 3);
             }
-
             let ok = ok.into_inner();
-            emit(&format!(
-                "cached {}/{} pages in {}\n",
-                ok,
-                total,
-                client.cache().root().display()
-            ));
-            if ok == 0 {
+
+            let mut walkthrough_targets: Vec<(&Game, u32)> = Vec::new();
+            let discovery_failures = Mutex::new(Vec::<(String, String)>::new());
+            for game in &wanted {
+                if !walkthrough::supported(game) {
+                    continue;
+                }
+                match walkthrough::available(game, cfg.offline, cfg.refresh) {
+                    Ok(pages) => {
+                        walkthrough_targets.extend(pages.into_iter().map(|page| (*game, page)));
+                    }
+                    Err(error) => discovery_failures
+                        .lock()
+                        .unwrap()
+                        .push((game.key.clone(), format!("{error:#}"))),
+                }
+            }
+            let discovery_failures = discovery_failures.into_inner().unwrap();
+            for (game, error) in discovery_failures.iter().take(3) {
+                eprintln!("warning: {game}: {error}");
+            }
+
+            let walkthrough_total = walkthrough_targets.len();
+            let ok_walkthroughs = AtomicUsize::new(0);
+            if walkthrough_total > 0 {
+                if show_progress {
+                    eprint!("fetching {walkthrough_total} walkthroughs...");
+                }
+                let queue = Mutex::new(VecDeque::from(walkthrough_targets));
+                let failures = Mutex::new(Vec::<(String, String)>::new());
+                let done = AtomicUsize::new(0);
+                std::thread::scope(|scope| {
+                    for _ in 0..workers {
+                        scope.spawn(|| {
+                            loop {
+                                let target = {
+                                    let mut queue = queue.lock().unwrap();
+                                    queue.pop_front()
+                                };
+                                let Some((game, page)) = target else {
+                                    break;
+                                };
+                                match walkthrough::load(game, page, cfg.offline, cfg.refresh) {
+                                    Ok(_) => {
+                                        ok_walkthroughs.fetch_add(1, Ordering::Relaxed);
+                                    }
+                                    Err(error) => failures.lock().unwrap().push((
+                                        format!("{} level {page}", game.key),
+                                        format!("{error:#}"),
+                                    )),
+                                }
+                                let count = done.fetch_add(1, Ordering::Relaxed) + 1;
+                                if show_progress {
+                                    eprint!(
+                                        "\rfetching {count}/{walkthrough_total} walkthroughs..."
+                                    );
+                                }
+                            }
+                        });
+                    }
+                });
+                if show_progress {
+                    eprint!("\r\x1b[K");
+                }
+                let failures = failures.into_inner().unwrap();
+                for (path, error) in failures.iter().take(3) {
+                    eprintln!("warning: {path}: {error}");
+                }
+                if failures.len() > 3 {
+                    eprintln!("warning: {} more walkthroughs failed", failures.len() - 3);
+                }
+            }
+            let ok_walkthroughs = ok_walkthroughs.into_inner();
+
+            let mut summary = format!("cached {ok}/{total} pages");
+            if walkthrough_total > 0 {
+                summary.push_str(&format!(
+                    " and {ok_walkthroughs}/{walkthrough_total} walkthroughs"
+                ));
+            }
+            summary.push_str(&format!(" in {}\n", client.cache().root().display()));
+            emit(&summary);
+            if ok == 0 && ok_walkthroughs == 0 {
                 bail!("could not cache any pages");
             }
             Ok(())
@@ -1496,6 +1598,31 @@ mod tests {
         assert!(hit.before.chars().count() <= 71);
         assert!(hit.after.ends_with('…'));
         assert!(hit.after.chars().count() <= 121);
+    }
+
+    #[test]
+    fn wraps_plain_text_to_the_requested_width() {
+        assert_eq!(
+            wrap_text("one two three four", 9),
+            vec!["one two", "three", "four"]
+        );
+        assert!(wrap_text("", 80).is_empty());
+    }
+
+    #[test]
+    fn footer_rows_wrap_instead_of_overflowing() {
+        let cfg = Cfg {
+            style: Style::PLAIN,
+            width: 20,
+            links: false,
+            offline: false,
+            refresh: false,
+            credentials: config::Credentials::default(),
+        };
+        let row = footer_row(&cfg, "Host", "bandit.labs.overthewire.org");
+        assert_eq!(row, "Host\n  bandit.labs.overthewire.org\n");
+        let row = footer_row(&cfg, "Port", "2220");
+        assert_eq!(row, "Port      2220\n");
     }
 
     #[test]

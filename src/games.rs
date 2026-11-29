@@ -384,23 +384,6 @@ fn parse_level_number(game: &Game, input: &str) -> Result<u32> {
     })
 }
 
-/// Parse a login level, accepting both `3` and `bandit3`.
-pub fn parse_level(game: &Game, input: &str) -> Result<u32> {
-    let number = parse_level_number(game, input)?;
-    let last = game.require_levels()?;
-    let last_login = if game.key == "natas" {
-        last
-    } else if game.special {
-        last.saturating_add(1)
-    } else {
-        last.saturating_sub(1)
-    };
-    if number > last_login {
-        bail!("{} has levels 0-{last_login} (got {number})", game.name);
-    }
-    Ok(number)
-}
-
 /// Parse a level that has a task (`otw level`).
 pub fn parse_task_level(game: &Game, input: &str) -> Result<u32> {
     let number = parse_level_number(game, input)?;
@@ -484,21 +467,6 @@ mod tests {
         assert_eq!(natas.login_level(0), 0);
         assert_eq!(natas.login_level(1), 1);
         assert_eq!(natas.read_as(1).as_deref(), Some("natas1"));
-    }
-
-    #[test]
-    fn parses_common_level_forms() {
-        let bandit = game("bandit", false, 34);
-        for input in ["3", "bandit3", "level3", "level 3", "l3"] {
-            assert_eq!(parse_level(&bandit, input).unwrap(), 3, "{input}");
-        }
-        assert!(parse_level(&bandit, "34").is_err());
-        assert!(parse_level(&bandit, "35").is_err());
-        assert!(parse_level(&bandit, "nope").is_err());
-
-        let krypton = game("krypton", true, 6);
-        assert_eq!(parse_level(&krypton, "7").unwrap(), 7);
-        assert!(parse_level(&krypton, "8").is_err());
     }
 
     #[test]

@@ -35,15 +35,14 @@ three flags are mutually exclusive.
 otw [OPTIONS] [COMMAND]
 
 Commands:
-  games   List every game and its server
-  info    Show a game's overview and beginner notes
-  levels  List the levels of a game
-  level   Show the task for the level you are logged in as
-  ssh     Print (or run) the ssh command for a level
-  search  Search the notes of every level
-  start   Show the suggested order for playing the games
-  rules   Show the game rules
-  page    Render any page from overthewire.org
+  games        List every game and its server
+  info         Show a game's overview and beginner notes
+  level        Show the task for the level you are logged in as
+  walkthrough  Read a walkthrough from mayadevbe.me
+  search       Search the notes of every level
+  start        Show the suggested order for playing the games
+  rules        Show the game rules
+  page         Render any page from overthewire.org
   cache   Inspect or manage the local page cache
 
 Options:
@@ -61,7 +60,7 @@ Options:
 ```bash
 otw games
 otw level bandit 3
-otw ssh bandit 3 --run
+otw walkthrough bandit 3
 otw search cron --game bandit
 otw --offline level bandit 30
 otw cache fetch --all
@@ -70,8 +69,39 @@ otw cache fetch --all
 ## Notes
 
 Game names are case-insensitive. Levels accept `4`, `bandit4`, `level4`, or
-`l4`. `level` takes the level you are logged in as, while `ssh` with no level
-defaults to level 0. Natas is web based, so `otw ssh natas 3` prints its URL.
+`l4`. `level` takes the level you are logged in as; with no level it shows
+level 0.
+
+## Walkthroughs
+
+`otw walkthrough <game> <level>` reads a level walkthrough from
+[MayADevBe](https://mayadevbe.me/) in the terminal. It uses the same level as
+`otw level`, so `otw walkthrough bandit 2` explains the task shown by
+`otw level bandit 2`.
+
+Coverage follows the blog, not the game. Bandit, Krypton, Leviathan, and Natas
+are supported, and Natas is still being written. A level the author has not
+published yet prints the source URL and exits 1. `--url` prints the link
+without fetching, and `--json` returns the rendered text. Pages are cached for
+a week, so a walkthrough read once works with `--offline`, and
+`otw cache fetch` downloads the published walkthroughs for the games it
+fetches.
+
+## Offline
+
+Nothing is bundled. Pages are downloaded the first time you ask for them and
+kept in the cache, and `--offline` reads only that cache. To make the site
+available offline, run this once while online:
+
+```bash
+otw cache fetch --all
+```
+
+That caches `games.json`, every game overview, every level page including files
+loaded with `renderCode`, the rules page, and every published walkthrough for
+Bandit, Krypton, Leviathan, and Natas. A stale page is used when the network
+fails; level pages are considered stale after a week and the manifest after six
+hours. Arbitrary `otw page` paths are cached only after you visit them.
 
 ## Config
 
@@ -83,6 +113,9 @@ apply otherwise.
 # Output width in columns. 0 disables wrapping.
 # width = 100
 ```
+
+Without `--width` or this setting, output wraps at the terminal width, at most
+100 columns. When there is no terminal, such as a cron job, it uses 100.
 
 `otw level` also reads `~/.config/otw/credentials.toml`, or
 `%APPDATA%\otw\credentials.toml` on Windows, for the passwords it prints:
