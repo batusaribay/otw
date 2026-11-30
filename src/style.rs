@@ -4,7 +4,7 @@ use std::io::IsTerminal;
 use unicode_width::UnicodeWidthStr;
 
 /// A small set of monochrome text styles, mapped to ANSI SGR attributes.
-/// Only weight, slant, dimness and underline are used, plus a palette accent.
+/// Only weight, slant, dimness and underline are used, plus a white accent.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum St {
     Normal,
@@ -48,7 +48,7 @@ impl Style {
             St::Italic => "3",
             St::Code => "4",
             St::Dim => "2",
-            St::Accent => "1;36",
+            St::Accent => "1;97",
         };
         format!("\x1b[{code}m{text}\x1b[0m")
     }
@@ -110,7 +110,7 @@ mod tests {
     #[test]
     fn accent_uses_the_palette() {
         let style = Style { ansi: true };
-        assert_eq!(style.paint(St::Accent, "bandit"), "\x1b[1;36mbandit\x1b[0m");
+        assert_eq!(style.paint(St::Accent, "bandit"), "\x1b[1;97mbandit\x1b[0m");
         assert_eq!(style.paint(St::Normal, "body"), "body");
     }
 }
