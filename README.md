@@ -51,9 +51,9 @@ Options:
       --offline       Use only locally cached pages
       --refresh       Re-download pages instead of using the cache
       --links         Show link URLs after link text
-  --pager         Page output through $PAGER, or less
-      --slow          Print output at 1200 characters per minute
   -w, --width <COLS>  Wrap output at COLS columns (0 disables wrapping)
+      --pager         Page output through $PAGER, or less
+      --slow          Print output at 1200 characters per minute
   -h, --help          Print help
   -V, --version       Print version
 ```
@@ -84,38 +84,28 @@ passing the password as an argument still works but prints a warning, because
 arguments are visible in shell history and process lists. `otw pass <game>`
 lists saved levels, `--remove` deletes one, and `--json` returns the result.
 
-## Walkthroughs
-
 `otw walkthrough <game> <level>` reads a level walkthrough from
-[MayADevBe](https://mayadevbe.me/) in the terminal. It uses the same level as
-`otw level`, so `otw walkthrough bandit 2` explains the task shown by
-`otw level bandit 2`.
+[MayADevBe](https://mayadevbe.me/) in the terminal, for the same level as
+`otw level`. Coverage follows the blog, so Bandit, Krypton, Leviathan, and Natas
+are supported and Natas is still being written; a level the author has not
+published prints the source URL and exits 1. `--url` prints the link without
+fetching or reading the cache, and `--json` returns the rendered text.
 
-Coverage follows the blog, not the game. Bandit, Krypton, Leviathan, and Natas
-are supported, and Natas is still being written. A level the author has not
-published yet prints the source URL and exits 1. `--url` prints the link
-without fetching or reading the cache, and `--json` returns the rendered text.
-Pages are cached for a week, so a walkthrough read once works with `--offline`,
-and `otw cache fetch` downloads the published walkthroughs for the games it
-fetches.
+Nothing is bundled, so `--offline` needs a cache built first. Run
+`otw cache fetch --all` once while online to cache the manifest, every game
+overview, every level page including files loaded with `renderCode`, the rules,
+and every published walkthrough; `--all` cannot be combined with game names, and
+`--json` prints a summary. Arbitrary `otw page` paths are cached only after you
+visit them.
 
-## Offline
+Without `--width` or the config key, output wraps at the terminal width, capped
+at 100 columns, and uses 100 when there is no terminal, such as a cron job.
 
-Nothing is bundled. Pages are downloaded the first time you ask for them and
-kept in the cache, and `--offline` reads only that cache. To make the site
-available offline, run this once while online:
-
-```bash
-otw cache fetch --all
-```
-
-That caches `games.json`, every game overview, every level page including files
-loaded with `renderCode`, the rules page, and every published walkthrough for
-Bandit, Krypton, Leviathan, and Natas. `--all` cannot be combined with game
-names, and `--json` prints a summary instead of the progress line. A stale page
-is used when the network fails; level pages are considered stale after a week
-and the manifest after six hours. Arbitrary `otw page` paths are cached only
-after you visit them.
+`otw level` prints passwords saved by `otw pass` from
+`~/.config/otw/credentials.toml`, or `%APPDATA%\otw\credentials.toml` on
+Windows. The file holds secrets, so keep it private: `otw pass` writes a
+temporary file with mode 0600 on Unix and renames it into place; the replacement
+is not atomic on Windows, but the file stays private there too.
 
 ## Config
 
@@ -127,22 +117,6 @@ apply otherwise.
 # Output width in columns. 0 disables wrapping.
 # width = 100
 ```
-
-Without `--width` or this setting, output wraps at the terminal width, at most
-100 columns. When there is no terminal, such as a cron job, it uses 100.
-
-`otw level` also reads `~/.config/otw/credentials.toml`, or
-`%APPDATA%\otw\credentials.toml` on Windows, for the passwords it prints:
-
-```toml
-[bandit]
-0 = "starting password"
-3 = "level 3 password"
-```
-
-The file holds secrets; keep it private. `otw pass` writes a private temporary
-file with mode 0600 on Unix and renames it into place. The replacement is not
-atomic on Windows, but the file stays private there too.
 
 ## Installation
 
