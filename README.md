@@ -20,14 +20,15 @@ plain text. Headings, lists, and code blocks stay readable without decorative
 markers. Some pages load their source with a `renderCode("...")` call; those
 files are fetched too and shown inline, so Vortex and Semtex source is present.
 
-Pages are cached under `$XDG_CACHE_HOME/otw`, normally `~/.cache/otw`. Level
-pages last a week and the manifest six hours, and stale copies are used when the
-network is unavailable. Search walks every level page, matches
-case-insensitively, and prints a snippet around the first hit in each level.
-Output is plain text, and every command that makes sense as data has a `--json`
-form. Output goes to stdout by default. `--pager` uses `$PAGER`, or less when
-it is unset, and `--slow` prints at 1200 characters per minute. The two flags
-are mutually exclusive.
+Pages are cached under the platform cache directory: `$XDG_CACHE_HOME/otw`
+(usually `~/.cache/otw`) on Linux, `~/Library/Caches/otw` on macOS, and
+`%LOCALAPPDATA%\otw` on Windows. Level pages last a week and the manifest six
+hours, and stale copies are used when the network is unavailable. Search walks
+every level page, matches case-insensitively, and prints a snippet around the
+first hit in each level. Output is plain text, and every command that makes
+sense as data has a `--json` form. Output goes to stdout by default. `--pager`
+uses `$PAGER`, or less when it is unset, and `--slow` prints at 1200 characters
+per minute. The two flags are mutually exclusive.
 
 ## Usage
 
@@ -50,7 +51,7 @@ Options:
       --offline       Use only locally cached pages
       --refresh       Re-download pages instead of using the cache
       --links         Show link URLs after link text
-      --pager         Page output through $PAGER, or less
+  --pager         Page output through $PAGER, or less
       --slow          Print output at 1200 characters per minute
   -w, --width <COLS>  Wrap output at COLS columns (0 disables wrapping)
   -h, --help          Print help
@@ -61,7 +62,10 @@ Options:
 otw games
 otw level bandit 3
 otw walkthrough bandit 3
-otw pass bandit 3
+otw walkthrough bandit 3 --url
+printf 'password\n' | otw pass bandit 3 --password-stdin
+otw pass bandit --json
+otw start --json
 otw search cron --game bandit
 otw --offline level bandit 30
 otw cache fetch --all
@@ -71,11 +75,14 @@ otw cache fetch --all
 
 Game names are case-insensitive. Levels accept `4`, `bandit4`, `level4`, or
 `l4`. `level` takes the level you are logged in as; with no level it shows
-level 0.
+level 0. Usage mistakes exit 2; failed lookups, network errors, and empty
+results exit 1.
 
-`otw pass <game> <level> [PASSWORD]` saves a password for `otw level` to print.
-With no password it prompts, or reads stdin when piped. `otw pass <game>` lists
-saved levels, and `--remove` deletes one.
+`otw pass <game> <level>` prompts without echoing and saves a password for
+`otw level` to print. `--password-stdin` reads it from stdin for scripts;
+passing the password as an argument still works but prints a warning, because
+arguments are visible in shell history and process lists. `otw pass <game>`
+lists saved levels, `--remove` deletes one, and `--json` returns the result.
 
 ## Walkthroughs
 
@@ -87,9 +94,9 @@ saved levels, and `--remove` deletes one.
 Coverage follows the blog, not the game. Bandit, Krypton, Leviathan, and Natas
 are supported, and Natas is still being written. A level the author has not
 published yet prints the source URL and exits 1. `--url` prints the link
-without fetching, and `--json` returns the rendered text. Pages are cached for
-a week, so a walkthrough read once works with `--offline`, and
-`otw cache fetch` downloads the published walkthroughs for the games it
+without fetching or reading the cache, and `--json` returns the rendered text.
+Pages are cached for a week, so a walkthrough read once works with `--offline`,
+and `otw cache fetch` downloads the published walkthroughs for the games it
 fetches.
 
 ## Offline
@@ -104,9 +111,11 @@ otw cache fetch --all
 
 That caches `games.json`, every game overview, every level page including files
 loaded with `renderCode`, the rules page, and every published walkthrough for
-Bandit, Krypton, Leviathan, and Natas. A stale page is used when the network
-fails; level pages are considered stale after a week and the manifest after six
-hours. Arbitrary `otw page` paths are cached only after you visit them.
+Bandit, Krypton, Leviathan, and Natas. `--all` cannot be combined with game
+names, and `--json` prints a summary instead of the progress line. A stale page
+is used when the network fails; level pages are considered stale after a week
+and the manifest after six hours. Arbitrary `otw page` paths are cached only
+after you visit them.
 
 ## Config
 
@@ -131,12 +140,13 @@ Without `--width` or this setting, output wraps at the terminal width, at most
 3 = "level 3 password"
 ```
 
-The file holds secrets; keep it private. `otw pass` writes it atomically and
-sets mode 0600 on Unix.
+The file holds secrets; keep it private. `otw pass` writes a private temporary
+file with mode 0600 on Unix and renames it into place. The replacement is not
+atomic on Windows, but the file stays private there too.
 
 ## Installation
 
-**Requirements:** Rust 1.88+ and `git`.
+**Requirements:** Rust 1.88+, `git`, and a C toolchain for the TLS library.
 
 ```bash
 cargo install --git https://github.com/batusaribay/otw.git --locked

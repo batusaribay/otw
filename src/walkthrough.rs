@@ -21,14 +21,27 @@ pub fn supported(game: &Game) -> bool {
 }
 
 pub fn url(game: &Game, page: u32) -> Option<String> {
-    let path = match game.key.as_str() {
-        "bandit" | "krypton" | "leviathan" => {
-            format!("/posts/overthewire/{0}/level{page}/", game.key)
-        }
-        "natas" => format!("/posts/overthewire/natas/natas{page}/"),
+    supported(game).then(|| url_for_page(&game.key, page))
+}
+
+/// Build the walkthrough URL for the level someone is logged in as, without
+/// needing the remote manifest.
+pub fn url_for_key(key: &str, login_level: u32) -> Option<String> {
+    let page = match key {
+        "bandit" | "leviathan" => login_level.checked_add(1)?,
+        "krypton" | "natas" => login_level,
         _ => return None,
     };
-    Some(format!("{BASE}{path}"))
+    Some(url_for_page(key, page))
+}
+
+fn url_for_page(key: &str, page: u32) -> String {
+    let path = if key == "natas" {
+        format!("/posts/overthewire/natas/natas{page}/")
+    } else {
+        format!("/posts/overthewire/{key}/level{page}/")
+    };
+    format!("{BASE}{path}")
 }
 
 fn tag_url(game: &Game) -> String {
@@ -43,7 +56,7 @@ pub fn available(game: &Game, offline: bool, refresh: bool) -> Result<Vec<u32>> 
     }
     let url = tag_url(game);
     let rel = format!("walkthroughs/{}/tags.html", game.key);
-    let body = match cached(&rel, &url, offline, refresh)? {
+    let body = match cached(&rel, &url, offline, refresh, false)? {
         Cached::Body(body) => body,
         Cached::Missing => bail!("no walkthrough index at {url}"),
         Cached::Absent => bail!(
@@ -55,6 +68,22 @@ pub fn available(game: &Game, offline: bool, refresh: bool) -> Result<Vec<u32>> 
 }
 
 pub fn load(game: &Game, page: u32, offline: bool, refresh: bool) -> Result<String> {
+    load_with(game, page, offline, refresh, false)
+}
+
+/// Like [`load`], but a failed cache write is an error. Used by `cache fetch`,
+/// which must not report a walkthrough as cached when it is not.
+pub fn load_cached(game: &Game, page: u32, offline: bool, refresh: bool) -> Result<String> {
+    load_with(game, page, offline, refresh, true)
+}
+
+fn load_with(
+    game: &Game,
+    page: u32,
+    offline: bool,
+    refresh: bool,
+    strict_cache: bool,
+) -> Result<String> {
     let Some(url) = url(game, page) else {
         bail!(
             "no walkthrough source for {} (available for {GAMES})",
@@ -62,7 +91,7 @@ pub fn load(game: &Game, page: u32, offline: bool, refresh: bool) -> Result<Stri
         );
     };
     let rel = format!("walkthroughs/{}/{page}.html", game.key);
-    match cached(&rel, &url, offline, refresh)? {
+    match cached(&rel, &url, offline, refresh, strict_cache)? {
         Cached::Body(body) => Ok(body),
         Cached::Missing => bail!("no walkthrough at {url} yet"),
         Cached::Absent => bail!(
@@ -81,7 +110,13 @@ enum Cached {
 /// Read a cached copy when it is fresh, or fetch and cache it. A 404 is
 /// `Missing`; a failed fetch with a stale copy falls back to that copy, the same
 /// way OverTheWire pages do.
-fn cached(rel: &str, url: &str, offline: bool, refresh: bool) -> Result<Cached> {
+fn cached(
+    rel: &str,
+    url: &str,
+    offline: bool,
+    refresh: bool,
+    strict_cache: bool,
+) -> Result<Cached> {
     let cache = Cache::new()?;
     if !refresh && let Some(body) = cache.read_fresh(rel, TTL) {
         return Ok(Cached::Body(body));
@@ -95,6 +130,9 @@ fn cached(rel: &str, url: &str, offline: bool, refresh: bool) -> Result<Cached> 
     match fetch(url) {
         Ok(Some(body)) => {
             if let Err(error) = cache.write(rel, &body) {
+                if strict_cache {
+                    bail!("could not write walkthrough /{rel} to the cache: {error}");
+                }
                 eprintln!("warning: could not write to the cache: {error}");
             }
             Ok(Cached::Body(body))

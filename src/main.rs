@@ -24,6 +24,21 @@ use crate::style::{St, Style, visible_width};
 
 static MODE: OnceLock<output::Mode> = OnceLock::new();
 
+#[derive(Debug)]
+struct UsageError(String);
+
+impl std::fmt::Display for UsageError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UsageError {}
+
+fn usage(message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(UsageError(message.into()))
+}
+
 #[derive(Parser)]
 #[command(name = "otw", version, about = "A Rust CLI for OverTheWire games")]
 struct Cli {
@@ -109,11 +124,18 @@ enum Command {
         game: String,
         /// Level you are logged in as (default: list saved levels)
         level: Option<String>,
-        /// Password to save. Reads stdin when omitted.
+        /// Password to save. Prefer --password-stdin; arguments are visible
+        /// in shell history and process lists.
         password: Option<String>,
+        /// Read the password from standard input instead of prompting
+        #[arg(long, conflicts_with_all = ["password", "remove"], requires = "level")]
+        password_stdin: bool,
         /// Remove the saved password
         #[arg(long, conflicts_with = "password", requires = "level")]
         remove: bool,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
     },
 
     /// Search the notes of every level
@@ -136,7 +158,11 @@ enum Command {
     },
 
     /// Show the suggested order for playing the games
-    Start,
+    Start {
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
 
     /// Show the game rules
     Rules {
@@ -177,11 +203,14 @@ enum CacheCommand {
         /// Games to cache, e.g. bandit natas (default: all games with levels)
         games: Vec<String>,
         /// Cache every game with levels, plus the rules and walkthroughs
-        #[arg(long)]
+        #[arg(long, conflicts_with = "games")]
         all: bool,
         /// Parallel downloads
         #[arg(short, long, default_value_t = 4, value_name = "N")]
         jobs: usize,
+        /// Print machine-readable JSON
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -224,6 +253,20 @@ fn main() {
         return;
     };
 
+    if let Err(error) = validate_command(&command) {
+        eprintln!("error: {error:#}");
+        std::process::exit(2);
+    }
+    if cli.offline && cli.refresh {
+        eprintln!("error: --offline and --refresh cannot be combined");
+        std::process::exit(2);
+    }
+    let json_command = command_is_json(&command);
+    if json_command && (cli.pager || cli.slow) {
+        eprintln!("error: --pager and --slow cannot be combined with --json");
+        std::process::exit(2);
+    }
+
     let config = match config::load() {
         Ok(config) => config,
         Err(error) => {
@@ -245,7 +288,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    if let Err(error) = output::require_terminal(mode) {
+    if !json_command && let Err(error) = output::require_terminal(mode) {
         eprintln!("error: {error}");
         std::process::exit(2);
     }
@@ -270,7 +313,46 @@ fn main() {
     let _ = MODE.set(mode);
     if let Err(error) = run(command, &cfg) {
         eprintln!("error: {error:#}");
-        std::process::exit(1);
+        let code = if error.downcast_ref::<UsageError>().is_some() {
+            2
+        } else {
+            1
+        };
+        std::process::exit(code);
+    }
+}
+
+fn validate_command(command: &Command) -> Result<()> {
+    match command {
+        Command::Search { query, .. } if query.trim().is_empty() => {
+            Err(usage("the search query is empty"))
+        }
+        Command::Page { path, .. } if path.trim().is_empty() => Err(usage("empty page path")),
+        Command::Cache {
+            command: CacheCommand::Fetch { games, all, .. },
+        } if games.is_empty() && !all => Err(usage(
+            "specify at least one game, or --all\n\nexample: otw cache fetch --all",
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn command_is_json(command: &Command) -> bool {
+    match command {
+        Command::Games { json }
+        | Command::Info { json, .. }
+        | Command::Level { json, .. }
+        | Command::Walkthrough { json, .. }
+        | Command::Pass { json, .. }
+        | Command::Search { json, .. }
+        | Command::Start { json }
+        | Command::Rules { json }
+        | Command::Page { json, .. } => *json,
+        Command::Cache { command } => match command {
+            CacheCommand::Status { json } => *json,
+            CacheCommand::Fetch { json, .. } => *json,
+            CacheCommand::Clear => false,
+        },
     }
 }
 
@@ -297,6 +379,9 @@ fn run(command: Command, cfg: &Cfg) -> Result<()> {
             url,
             json,
         } => {
+            if url {
+                return cmd_walkthrough_url(&game, level.as_deref());
+            }
             let client = Client::new(cfg.offline, cfg.refresh)?;
             let games = games::load(&client)?;
             cmd_walkthrough(&games, &game, level.as_deref(), url, json, cfg)
@@ -305,8 +390,17 @@ fn run(command: Command, cfg: &Cfg) -> Result<()> {
             game,
             level,
             password,
+            password_stdin,
             remove,
-        } => cmd_pass(&game, level.as_deref(), password.as_deref(), remove),
+            json,
+        } => cmd_pass(
+            &game,
+            level.as_deref(),
+            password.as_deref(),
+            password_stdin,
+            remove,
+            json,
+        ),
         Command::Search {
             query,
             game,
@@ -329,10 +423,7 @@ fn run(command: Command, cfg: &Cfg) -> Result<()> {
                 cfg,
             )
         }
-        Command::Start => {
-            cmd_start(cfg);
-            Ok(())
-        }
+        Command::Start { json } => cmd_start(cfg, json),
         Command::Rules { json } => {
             let client = Client::new(cfg.offline, cfg.refresh)?;
             let raw = client.get("rules/", PAGE_TTL)?;
@@ -650,10 +741,18 @@ fn cmd_level(
     let game = Game::find(games, name)?;
     let (level_number, page_number) = match level {
         Some(level) => {
-            let level_number = games::parse_task_level(game, level)?;
-            (level_number, game.task_page(level_number)?)
+            let level_number = games::parse_task_level(game, level)
+                .map_err(|error| usage(format!("{error:#}")))?;
+            let page = game
+                .task_page(level_number)
+                .map_err(|error| usage(format!("{error:#}")))?;
+            (level_number, page)
         }
-        None => (0, game.task_page(0)?),
+        None => (
+            0,
+            game.task_page(0)
+                .map_err(|error| usage(format!("{error:#}")))?,
+        ),
     };
     show_level(client, game, level_number, page_number, cfg, json)
 }
@@ -803,6 +902,32 @@ struct WalkthroughJson {
     text: String,
 }
 
+fn cmd_walkthrough_url(name: &str, level: Option<&str>) -> Result<()> {
+    let key = name.trim().to_ascii_lowercase();
+    let meta = games::META
+        .iter()
+        .find(|meta| meta.key == key)
+        .ok_or_else(|| usage(format!("unknown game '{name}'")))?;
+    let level_number = match level {
+        Some(value) => games::parse_level_value(meta.key, value).ok_or_else(|| {
+            usage(format!(
+                "invalid level '{value}' for {} (expected a number, e.g. 3)",
+                meta.name
+            ))
+        })?,
+        None => 0,
+    };
+    let url = walkthrough::url_for_key(meta.key, level_number).ok_or_else(|| {
+        anyhow!(
+            "no walkthrough source for {} (available for {})",
+            meta.name,
+            walkthrough::GAMES
+        )
+    })?;
+    emit(&format!("{url}\n"));
+    Ok(())
+}
+
 fn cmd_walkthrough(
     games: &[Game],
     name: &str,
@@ -820,10 +945,14 @@ fn cmd_walkthrough(
         );
     }
     let level_number = match level {
-        Some(level) => games::parse_task_level(game, level)?,
+        Some(level) => {
+            games::parse_task_level(game, level).map_err(|error| usage(format!("{error:#}")))?
+        }
         None => 0,
     };
-    let page = game.task_page(level_number)?;
+    let page = game
+        .task_page(level_number)
+        .map_err(|error| usage(format!("{error:#}")))?;
     let url = walkthrough::url(game, page).expect("supported game has a walkthrough URL");
 
     if url_only {
@@ -886,7 +1015,14 @@ fn cmd_walkthrough(
     Ok(())
 }
 
-fn cmd_pass(name: &str, level: Option<&str>, password: Option<&str>, remove: bool) -> Result<()> {
+fn cmd_pass(
+    name: &str,
+    level: Option<&str>,
+    password: Option<&str>,
+    password_stdin: bool,
+    remove: bool,
+    json: bool,
+) -> Result<()> {
     let key = name.trim().to_ascii_lowercase();
     let game = games::META
         .iter()
@@ -905,6 +1041,12 @@ fn cmd_pass(name: &str, level: Option<&str>, password: Option<&str>, remove: boo
 
     let Some(level) = level else {
         let levels = credentials.levels(game.key);
+        if json {
+            return print_json(&serde_json::json!({
+                "game": game.key,
+                "levels": levels,
+            }));
+        }
         if levels.is_empty() {
             emit(&format!("No saved passwords for {}.\n", game.name));
         } else {
@@ -923,10 +1065,10 @@ fn cmd_pass(name: &str, level: Option<&str>, password: Option<&str>, remove: boo
     };
 
     let level = games::parse_level_value(game.key, level).ok_or_else(|| {
-        anyhow!(
+        usage(format!(
             "invalid level '{level}' for {} (expected a number, e.g. 3)",
             game.name
-        )
+        ))
     })?;
 
     if remove {
@@ -934,13 +1076,26 @@ fn cmd_pass(name: &str, level: Option<&str>, password: Option<&str>, remove: boo
             bail!("no saved password for {} level {level}", game.name);
         }
         config::save_credentials(&credentials)?;
+        if json {
+            return print_json(&serde_json::json!({
+                "game": game.key,
+                "level": level,
+                "removed": true,
+            }));
+        }
         emit(&format!("Removed {} level {level}.\n", game.name));
         return Ok(());
     }
 
-    let password = match password {
-        Some(value) => value.to_string(),
-        None => read_password(game.key, level)?,
+    let password = if password_stdin {
+        read_password_line()?
+    } else if let Some(value) = password {
+        eprintln!(
+            "warning: a password in an argument is visible in shell history and process lists; prefer --password-stdin or the prompt"
+        );
+        value.to_string()
+    } else {
+        read_password(game.key, level)?
     };
     if password.is_empty() {
         bail!("the password is empty");
@@ -951,6 +1106,13 @@ fn cmd_pass(name: &str, level: Option<&str>, password: Option<&str>, remove: boo
 
     credentials.set(game.key, level, &password);
     config::save_credentials(&credentials)?;
+    if json {
+        return print_json(&serde_json::json!({
+            "game": game.key,
+            "level": level,
+            "saved": true,
+        }));
+    }
     emit(&format!("Saved {} level {level}.\n", game.name));
     Ok(())
 }
@@ -959,22 +1121,21 @@ fn read_password(key: &str, level: u32) -> Result<String> {
     if io::stdin().is_terminal() {
         eprint!("Password for {key}{level}: ");
         io::stderr().flush()?;
+        let password = rpassword::read_password().context("could not read the password")?;
+        eprintln!();
+        Ok(password)
+    } else {
+        read_password_line()
     }
+}
+
+fn read_password_line() -> Result<String> {
     let mut input = String::new();
     io::stdin().read_line(&mut input)?;
     Ok(input.trim_end_matches(['\r', '\n']).to_string())
 }
 
-fn cmd_start(cfg: &Cfg) {
-    let mut out = String::new();
-    out.push_str(&cfg.style.paint(St::Bold, "Suggested order"));
-    out.push('\n');
-    out.push_str(&cfg.style.paint(
-        St::Dim,
-        "Start at the beginning and move on when you feel comfortable.",
-    ));
-    out.push_str("\n\n");
-
+fn cmd_start(cfg: &Cfg, json: bool) -> Result<()> {
     let steps: [(&str, &str); 4] = [
         ("bandit", "Unix/Linux basics, start here"),
         (
@@ -990,6 +1151,28 @@ fn cmd_start(cfg: &Cfg) {
             "more binary exploitation when you want a bigger challenge",
         ),
     ];
+    if json {
+        let steps: Vec<_> = steps
+            .iter()
+            .map(|(game, note)| {
+                serde_json::json!({
+                    "game": game,
+                    "description": note,
+                })
+            })
+            .collect();
+        return print_json(&serde_json::json!({ "steps": steps }));
+    }
+
+    let mut out = String::new();
+    out.push_str(&cfg.style.paint(St::Bold, "Suggested order"));
+    out.push('\n');
+    out.push_str(&cfg.style.paint(
+        St::Dim,
+        "Start at the beginning and move on when you feel comfortable.",
+    ));
+    out.push_str("\n\n");
+
     for (index, (game, note)) in steps.iter().enumerate() {
         let number = format!("{}.", index + 1);
         let prefix = format!(
@@ -1014,6 +1197,7 @@ fn cmd_start(cfg: &Cfg) {
         }
     }
     emit(&out);
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -1478,14 +1662,16 @@ fn cmd_cache(command: CacheCommand, cfg: &Cfg) -> Result<()> {
             ));
             Ok(())
         }
-        CacheCommand::Fetch { games, all, jobs } => {
-            if games.is_empty() && !all {
-                bail!("specify at least one game, or --all\n\nexample: otw cache fetch --all");
-            }
+        CacheCommand::Fetch {
+            games,
+            all,
+            jobs,
+            json,
+        } => {
             let client = Client::new(cfg.offline, cfg.refresh)?;
             let all_games = games::load(&client)?;
 
-            let wanted: Vec<&Game> = if games.is_empty() {
+            let wanted: Vec<&Game> = if all {
                 all_games.iter().collect()
             } else {
                 let mut wanted = Vec::new();
@@ -1496,7 +1682,7 @@ fn cmd_cache(command: CacheCommand, cfg: &Cfg) -> Result<()> {
             };
 
             let mut targets: Vec<String> = Vec::new();
-            if games.is_empty() {
+            if all {
                 targets.push("rules/".to_string());
             }
             for game in &wanted {
@@ -1533,10 +1719,10 @@ fn cmd_cache(command: CacheCommand, cfg: &Cfg) -> Result<()> {
                             let Some(target) = target else {
                                 break;
                             };
-                            match client.get(&target, PAGE_TTL) {
+                            match client.get_cached(&target, PAGE_TTL) {
                                 Ok(html) => {
                                     for include in include_paths(&html, &target) {
-                                        if let Err(error) = client.get(&include, PAGE_TTL) {
+                                        if let Err(error) = client.get_cached(&include, PAGE_TTL) {
                                             failures
                                                 .lock()
                                                 .unwrap()
@@ -1564,6 +1750,7 @@ fn cmd_cache(command: CacheCommand, cfg: &Cfg) -> Result<()> {
             }
 
             let failures = failures.into_inner().unwrap();
+            let page_failures = failures.len();
             for (path, error) in failures.iter().take(3) {
                 eprintln!("warning: /{path}: {error}");
             }
@@ -1595,6 +1782,7 @@ fn cmd_cache(command: CacheCommand, cfg: &Cfg) -> Result<()> {
 
             let walkthrough_total = walkthrough_targets.len();
             let ok_walkthroughs = AtomicUsize::new(0);
+            let mut walkthrough_failures = 0usize;
             if walkthrough_total > 0 {
                 if show_progress {
                     eprint!("fetching {walkthrough_total} walkthroughs...");
@@ -1613,7 +1801,8 @@ fn cmd_cache(command: CacheCommand, cfg: &Cfg) -> Result<()> {
                                 let Some((game, page)) = target else {
                                     break;
                                 };
-                                match walkthrough::load(game, page, cfg.offline, cfg.refresh) {
+                                match walkthrough::load_cached(game, page, cfg.offline, cfg.refresh)
+                                {
                                     Ok(_) => {
                                         ok_walkthroughs.fetch_add(1, Ordering::Relaxed);
                                     }
@@ -1636,6 +1825,7 @@ fn cmd_cache(command: CacheCommand, cfg: &Cfg) -> Result<()> {
                     eprint!("\r\x1b[K");
                 }
                 let failures = failures.into_inner().unwrap();
+                walkthrough_failures = failures.len();
                 for (path, error) in failures.iter().take(3) {
                     eprintln!("warning: {path}: {error}");
                 }
@@ -1645,6 +1835,18 @@ fn cmd_cache(command: CacheCommand, cfg: &Cfg) -> Result<()> {
             }
             let ok_walkthroughs = ok_walkthroughs.into_inner();
 
+            if ok == 0 && ok_walkthroughs == 0 {
+                bail!("could not cache any pages");
+            }
+            if json {
+                return print_json(&serde_json::json!({
+                    "pages": {"cached": ok, "total": total},
+                    "walkthroughs": {"cached": ok_walkthroughs, "total": walkthrough_total},
+                    "failures": page_failures + walkthrough_failures,
+                    "cache": client.cache().root().display().to_string(),
+                }));
+            }
+
             let mut summary = format!("cached {ok}/{total} pages");
             if walkthrough_total > 0 {
                 summary.push_str(&format!(
@@ -1653,9 +1855,6 @@ fn cmd_cache(command: CacheCommand, cfg: &Cfg) -> Result<()> {
             }
             summary.push_str(&format!(" in {}\n", client.cache().root().display()));
             emit(&summary);
-            if ok == 0 && ok_walkthroughs == 0 {
-                bail!("could not cache any pages");
-            }
             Ok(())
         }
     }
@@ -1708,7 +1907,8 @@ mod tests {
                 game,
                 level: Some(level),
                 password: Some(password),
-                remove: false
+                remove: false,
+                ..
             }) if game == "bandit" && level == "3" && password == "secret"
         ));
         let cli = Cli::try_parse_from(["otw", "pass", "bandit"]).unwrap();
@@ -1718,6 +1918,63 @@ mod tests {
         ));
         assert!(Cli::try_parse_from(["otw", "pass", "bandit", "3", "secret", "--remove"]).is_err());
         assert!(Cli::try_parse_from(["otw", "pass", "bandit", "--remove"]).is_err());
+        assert!(Cli::try_parse_from(["otw", "pass", "bandit", "3", "--password-stdin"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["otw", "pass", "bandit", "3", "secret", "--password-stdin"])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn cache_fetch_all_conflicts_with_named_games() {
+        assert!(Cli::try_parse_from(["otw", "cache", "fetch", "--all"]).is_ok());
+        assert!(Cli::try_parse_from(["otw", "cache", "fetch", "bandit"]).is_ok());
+        assert!(Cli::try_parse_from(["otw", "cache", "fetch", "--all", "bandit"]).is_err());
+    }
+
+    #[test]
+    fn empty_queries_and_missing_fetch_arguments_are_usage_errors() {
+        for command in [
+            Command::Search {
+                query: "  ".to_string(),
+                game: None,
+                jobs: 4,
+                limit: 40,
+                json: false,
+            },
+            Command::Cache {
+                command: CacheCommand::Fetch {
+                    games: Vec::new(),
+                    all: false,
+                    jobs: 4,
+                    json: false,
+                },
+            },
+            Command::Page {
+                path: " ".to_string(),
+                json: false,
+            },
+        ] {
+            let error = validate_command(&command).unwrap_err();
+            assert!(error.downcast_ref::<UsageError>().is_some());
+        }
+    }
+
+    #[test]
+    fn builds_walkthrough_urls_without_the_manifest() {
+        assert_eq!(
+            walkthrough::url_for_key("bandit", 3).as_deref(),
+            Some("https://mayadevbe.me/posts/overthewire/bandit/level4/")
+        );
+        assert_eq!(
+            walkthrough::url_for_key("natas", 3).as_deref(),
+            Some("https://mayadevbe.me/posts/overthewire/natas/natas3/")
+        );
+        assert_eq!(
+            walkthrough::url_for_key("krypton", 3).as_deref(),
+            Some("https://mayadevbe.me/posts/overthewire/krypton/level3/")
+        );
+        assert!(walkthrough::url_for_key("narnia", 3).is_none());
     }
 
     #[test]

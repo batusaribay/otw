@@ -95,6 +95,17 @@ impl Client {
     /// using the local cache when it is fresh. If the network fails but a
     /// stale cache entry exists, the stale entry is used with a warning.
     pub fn get(&self, rel: &str, ttl: Duration) -> Result<String> {
+        self.get_with(rel, ttl, false)
+    }
+
+    /// Like [`get`](Self::get), but a failure to write the downloaded page to
+    /// the cache is an error. `cache fetch` uses this so it cannot claim a
+    /// page is available offline when the write failed.
+    pub fn get_cached(&self, rel: &str, ttl: Duration) -> Result<String> {
+        self.get_with(rel, ttl, true)
+    }
+
+    fn get_with(&self, rel: &str, ttl: Duration, strict_cache: bool) -> Result<String> {
         let rel = normalize_path(rel)?;
 
         if !self.refresh
@@ -128,6 +139,9 @@ impl Client {
         match fetched {
             Ok(body) => {
                 if let Err(error) = self.cache.write(&rel, &body) {
+                    if strict_cache {
+                        bail!("could not write /{rel} to the cache: {error}");
+                    }
                     self.warn_once(format!("could not write to the cache: {error}"));
                 }
                 Ok(body)

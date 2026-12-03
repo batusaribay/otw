@@ -163,23 +163,24 @@ pub struct Game {
 const MAX_LEVEL: u32 = 500;
 
 fn valid_host(host: &str) -> Option<String> {
-    let host = host.trim();
-    if host.is_empty() {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() || host.parse::<std::net::IpAddr>().is_ok() {
         return None;
     }
-    let valid = if host.contains(':') {
-        host.parse::<std::net::Ipv6Addr>().is_ok()
-    } else {
-        host.len() <= 253
-            && host.split('.').all(|label| {
-                !label.is_empty()
-                    && label.len() <= 63
-                    && !label.starts_with('-')
-                    && !label.ends_with('-')
-                    && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-            })
-    };
-    valid.then(|| host.to_string())
+    if host != "overthewire.org" && !host.ends_with(".overthewire.org") {
+        return None;
+    }
+    let valid = host.len() <= 253
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || character == '-')
+        });
+    valid.then_some(host)
 }
 
 pub fn load(client: &Client) -> Result<Vec<Game>> {
@@ -419,13 +420,20 @@ mod tests {
     }
 
     #[test]
-    fn only_accepts_plain_hostnames_from_the_manifest() {
+    fn only_accepts_overthewire_hostnames_from_the_manifest() {
         assert_eq!(
             valid_host("bandit.overthewire.org").as_deref(),
             Some("bandit.overthewire.org")
         );
-        assert_eq!(valid_host("127.0.0.1").as_deref(), Some("127.0.0.1"));
-        assert!(valid_host("::1").is_some());
+        assert_eq!(
+            valid_host("OVERTHEWIRE.ORG.").as_deref(),
+            Some("overthewire.org")
+        );
+        assert_eq!(valid_host("127.0.0.1"), None);
+        assert_eq!(valid_host("::1"), None);
+        assert_eq!(valid_host("example.com"), None);
+        assert_eq!(valid_host("eviloverthewire.org"), None);
+        assert_eq!(valid_host("overthewire.org.example.com"), None);
         assert_eq!(valid_host("evil; rm -rf ~"), None);
         assert_eq!(valid_host("host $(id)"), None);
         assert_eq!(valid_host("-bad.example"), None);
