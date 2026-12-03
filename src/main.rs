@@ -44,15 +44,11 @@ struct Cli {
     width: Option<usize>,
 
     /// Page long output through less
-    #[arg(long, global = true, conflicts_with_all = ["editor", "slow"])]
+    #[arg(long, global = true, conflicts_with_all = ["slow"])]
     pager: bool,
 
-    /// Open output in $EDITOR
-    #[arg(long, global = true, conflicts_with_all = ["pager", "slow"])]
-    editor: bool,
-
     /// Print output at 1200 characters per minute
-    #[arg(long, global = true, conflicts_with_all = ["pager", "editor"])]
+    #[arg(long, global = true, conflicts_with_all = ["pager"])]
     slow: bool,
 
     #[command(subcommand)]
@@ -242,7 +238,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let mode = match output::Mode::resolve(cli.pager, cli.editor, cli.slow) {
+    let mode = match output::Mode::resolve(cli.pager, cli.slow) {
         Ok(mode) => mode,
         Err(error) => {
             eprintln!("error: {error}");
@@ -1747,7 +1743,7 @@ mod tests {
 
     #[test]
     fn output_modes_conflict() {
-        assert!(Cli::try_parse_from(["otw", "--pager", "--editor", "games"]).is_err());
+        assert!(Cli::try_parse_from(["otw", "--pager", "--slow", "games"]).is_err());
         assert!(Cli::try_parse_from(["otw", "--slow", "games"]).is_ok());
         assert!(Cli::try_parse_from(["otw", "games"]).is_ok());
     }
