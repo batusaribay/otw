@@ -43,7 +43,7 @@ struct Cli {
     #[arg(short = 'w', long, global = true, value_name = "COLS")]
     width: Option<usize>,
 
-    /// Page long output through less
+    /// Page output through $PAGER, or less
     #[arg(long, global = true, conflicts_with_all = ["slow"])]
     pager: bool,
 
@@ -245,6 +245,10 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if let Err(error) = output::require_terminal(mode) {
+        eprintln!("error: {error}");
+        std::process::exit(2);
+    }
     // Wrap prose in every mode. When stdout is a pipe, terminal_size still
     // finds the size through stderr or stdin; without a terminal, use 100.
     let width = match cli.width.or(config.width) {

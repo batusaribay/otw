@@ -25,8 +25,9 @@ pages last a week and the manifest six hours, and stale copies are used when the
 network is unavailable. Search walks every level page, matches
 case-insensitively, and prints a snippet around the first hit in each level.
 Output is plain text, and every command that makes sense as data has a `--json`
-form. Output goes to stdout by default. `--pager` opens it in less and `--slow`
-prints at 1200 characters per minute. The two flags are mutually exclusive.
+form. Output goes to stdout by default. `--pager` uses `$PAGER`, or less when
+it is unset, and `--slow` prints at 1200 characters per minute. The two flags
+are mutually exclusive.
 
 ## Usage
 
@@ -49,7 +50,7 @@ Options:
       --offline       Use only locally cached pages
       --refresh       Re-download pages instead of using the cache
       --links         Show link URLs after link text
-      --pager         Page output through less
+      --pager         Page output through $PAGER, or less
       --slow          Print output at 1200 characters per minute
   -w, --width <COLS>  Wrap output at COLS columns (0 disables wrapping)
   -h, --help          Print help
