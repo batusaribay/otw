@@ -14,18 +14,22 @@ text that pipes and searches.
 ## How it works
 
 `overthewire.org/games.json` provides the game list, level counts, SSH hosts,
-and ports, including games with special level numbering. Game, level, and rules
-pages are downloaded on demand, parsed as HTML, and rendered as width-aware
-plain text. Headings, lists, and code blocks stay readable without decorative
-markers. Some pages load their source with a `renderCode("...")` call; those
-files are fetched too and shown inline, so Vortex and Semtex source is present.
+and ports, including games with special level numbering. Game names are
+case-insensitive, and levels accept `4`, `bandit4`, `level4`, or `l4`. Game,
+level, and rules pages are downloaded on demand, parsed as HTML, and rendered as
+width-aware plain text. Headings, lists, and code blocks stay readable without
+decorative markers. Some pages load their source with a `renderCode("...")`
+call; those files are fetched too and shown inline, so Vortex and Semtex source
+is present. `otw pass` saves passwords in `~/.config/otw/credentials.toml` with
+mode 0600 on Unix, and `--password-stdin` keeps them out of shell history.
 
 Pages are cached under the platform cache directory: `$XDG_CACHE_HOME/otw`
 (usually `~/.cache/otw`) on Linux, `~/Library/Caches/otw` on macOS, and
 `%LOCALAPPDATA%\otw` on Windows. Level pages last a week and the manifest six
-hours, and stale copies are used when the network is unavailable. Search walks
-every level page, matches case-insensitively, and prints a snippet around the
-first hit in each level. Output is plain text, and every command that makes
+hours, and stale copies are used when the network is unavailable. Nothing is
+bundled, so `--offline` needs `otw cache fetch --all` first. Search walks every
+level page, matches case-insensitively, and prints a snippet around the first
+hit in each level. Output is plain text, and every command that makes
 sense as data has a `--json` form. Output goes to stdout by default. `--pager`
 uses `$PAGER`, or less when it is unset, and `--slow` prints at 1200 characters
 per minute. The two flags are mutually exclusive.
@@ -71,48 +75,9 @@ otw --offline level bandit 30
 otw cache fetch --all
 ```
 
-## Notes
-
-Game names are case-insensitive. Levels accept `4`, `bandit4`, `level4`, or
-`l4`. `level` takes the level you are logged in as; with no level it shows
-level 0. Usage mistakes exit 2; failed lookups, network errors, and empty
-results exit 1.
-
-`otw pass <game> <level>` prompts without echoing and saves a password for
-`otw level` to print. `--password-stdin` reads it from stdin for scripts;
-passing the password as an argument still works but prints a warning, because
-arguments are visible in shell history and process lists. `otw pass <game>`
-lists saved levels, `--remove` deletes one, and `--json` returns the result.
-
-`otw walkthrough <game> <level>` reads a level walkthrough written by
-[MayADevBe](https://mayadevbe.me/) in the terminal, for the same level as
-`otw level`. Each page credits MayADevBe and links to the original post.
-Coverage follows the blog, so Bandit, Krypton, Leviathan, and Natas are
-supported and Natas is still being written; a level the author has not
-published prints the source URL and exits 1. `--url` prints the link without
-fetching or reading the cache, and `--json` returns the rendered text.
-
-Nothing is bundled, so `--offline` needs a cache built first. Run
-`otw cache fetch --all` once while online to cache the manifest, every game
-overview, every level page including files loaded with `renderCode`, the rules,
-and every published walkthrough; `--all` cannot be combined with game names, and
-`--json` prints a summary. Arbitrary `otw page` paths are cached only after you
-visit them.
-
-Without `--width` or the config key, output wraps at the terminal width, capped
-at 100 columns, and uses 100 when there is no terminal, such as a cron job.
-
-`otw level` prints passwords saved by `otw pass` from
-`~/.config/otw/credentials.toml`, or `%APPDATA%\otw\credentials.toml` on
-Windows. The file holds secrets, so keep it private: `otw pass` writes a
-temporary file with mode 0600 on Unix and renames it into place; the replacement
-is not atomic on Windows, but the file stays private there too.
-
 ## Config
 
-Optional. Reads `~/.config/otw/config.toml` if present, or
-`%APPDATA%\otw\config.toml` on Windows. Flags override the file; defaults
-apply otherwise.
+**Path:** `~/.config/otw/config.toml`
 
 ```toml
 # Output width in columns. 0 disables wrapping.
