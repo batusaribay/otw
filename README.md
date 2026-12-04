@@ -84,10 +84,11 @@ passing the password as an argument still works but prints a warning, because
 arguments are visible in shell history and process lists. `otw pass <game>`
 lists saved levels, `--remove` deletes one, and `--json` returns the result.
 
-`otw walkthrough <game> <level>` reads a level walkthrough from
-[MayADevBe](https://mayadevbe.me/) in the terminal, for the same level as
-`otw level`. Coverage follows the blog, so Bandit, Krypton, Leviathan, and Natas
-are supported and Natas is still being written; a level the author has not
+`otw walkthrough <game> <level>` reads a level walkthrough written by
+[Karina](https://mayadevbe.me/) (MayADevBe) in the terminal, for the same level
+as `otw level`. Each page prints her credit and a link to the original post.
+Coverage follows the blog, so Bandit, Krypton, Leviathan, and Natas are
+supported and Natas is still being written; a level the author has not
 published prints the source URL and exits 1. `--url` prints the link without
 fetching or reading the cache, and `--json` returns the rendered text.
 
