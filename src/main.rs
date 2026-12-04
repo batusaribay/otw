@@ -24,8 +24,6 @@ use crate::style::{St, Style, visible_width};
 
 static MODE: OnceLock<output::Mode> = OnceLock::new();
 
-const WALKTHROUGH_AUTHOR: &str = "Karina (MayADevBe)";
-
 #[derive(Debug)]
 struct UsageError(String);
 
@@ -993,7 +991,7 @@ fn cmd_walkthrough(
     } else {
         text
     };
-    let credit = format!("walkthrough by {WALKTHROUGH_AUTHOR} · {url}");
+    let credit = format!("walkthrough by MayADevBe · {url}");
     let mut out = String::new();
     out.push_str(&cfg.style.paint(St::Accent, &game.name));
     out.push_str(&cfg.style.paint(St::Dim, " · "));
@@ -1003,10 +1001,7 @@ fn cmd_walkthrough(
         out.push_str(&cfg.style.paint(St::Dim, &credit));
         out.push('\n');
     } else {
-        out.push_str(
-            &cfg.style
-                .paint(St::Dim, &format!("walkthrough by {WALKTHROUGH_AUTHOR}")),
-        );
+        out.push_str(&cfg.style.paint(St::Dim, "walkthrough by MayADevBe"));
         out.push('\n');
         out.push_str(&cfg.style.paint(St::Dim, &url));
         out.push('\n');
