@@ -33,7 +33,8 @@ level page, matches case-insensitively, and prints a snippet around the first
 hit in each level. Output is plain text, and every command that makes
 sense as data has a `--json` form. Output goes to stdout by default. `--pager`
 uses `$PAGER`, or less when it is unset, and `--slow` prints at 1200 characters
-per minute. The two flags are mutually exclusive. `--speak` reads `info`,
+per minute. The two flags are mutually exclusive. `--no-wrap` behaves like
+`--width 0` and keeps prose as authored. `--speak` reads `info`,
 `level`, `walkthrough`, `page`, and `rules` aloud through a local Piper voice
 (`en_GB-jenny_dioco-medium` by default); it cannot be combined with `--pager`,
 `--slow`, `--links`, or `--json`.
@@ -60,6 +61,7 @@ Options:
       --refresh       Re-download pages instead of using the cache
       --links         Show link URLs after link text
   -w, --width <COLS>  Wrap output at COLS columns (0 disables wrapping)
+      --no-wrap       Do not wrap prose to the terminal width
       --pager         Page output through $PAGER, or less
       --slow          Print output at 1200 characters per minute
       --speak         Read the text aloud with Piper
@@ -88,6 +90,9 @@ otw cache fetch --all
 ```toml
 # Output width in columns. 0 disables wrapping.
 # width = 100
+
+# Set to false to disable wrapping without changing the width.
+# wrap = false
 ```
 
 ## Installation

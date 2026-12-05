@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub width: Option<usize>,
+    pub wrap: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -190,6 +191,8 @@ mod tests {
     fn reads_width_and_rejects_unknown_settings() {
         let config: Config = toml::from_str("width = 100").unwrap();
         assert_eq!(config.width, Some(100));
+        let config: Config = toml::from_str("wrap = false").unwrap();
+        assert_eq!(config.wrap, Some(false));
         assert!(toml::from_str::<Config>("widht = 100").is_err());
     }
 

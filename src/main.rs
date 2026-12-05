@@ -58,6 +58,10 @@ struct Cli {
     #[arg(short = 'w', long, global = true, value_name = "COLS")]
     width: Option<usize>,
 
+    /// Do not wrap prose to the terminal width
+    #[arg(long, global = true, conflicts_with = "width")]
+    no_wrap: bool,
+
     /// Page output through $PAGER, or less
     #[arg(long, global = true, conflicts_with_all = ["slow"])]
     pager: bool,
@@ -321,9 +325,13 @@ fn main() {
     }
     // Wrap prose in every mode. When stdout is a pipe, terminal_size still
     // finds the size through stderr or stdin; without a terminal, use 100.
-    let width = match cli.width.or(config.width) {
-        Some(width) => width,
-        None => style::terminal_width().clamp(20, 100),
+    let width = if cli.no_wrap || config.wrap == Some(false) {
+        0
+    } else {
+        match cli.width.or(config.width) {
+            Some(width) => width,
+            None => style::terminal_width().clamp(20, 100),
+        }
     };
     let cfg = Cfg {
         style: if mode.decorated() && !cli.speak {
