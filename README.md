@@ -20,8 +20,9 @@ level, and rules pages are downloaded on demand, parsed as HTML, and rendered as
 width-aware plain text. Headings, lists, and code blocks stay readable without
 decorative markers. Some pages load their source with a `renderCode("...")`
 call; those files are fetched too and shown inline, so Vortex and Semtex source
-is present. `otw pass` saves passwords in `~/.config/otw/credentials.toml` with
-mode 0600 on Unix, and `--password-stdin` keeps them out of shell history.
+is present. `otw walkthrough` reads [MayADevBe](https://mayadevbe.me/)
+walkthroughs. `otw pass` saves passwords in `~/.config/otw/credentials.toml`
+with mode 0600 on Unix, and `--password-stdin` keeps them out of shell history.
 
 Pages are cached under the platform cache directory: `$XDG_CACHE_HOME/otw`
 (usually `~/.cache/otw`) on Linux, `~/Library/Caches/otw` on macOS, and
