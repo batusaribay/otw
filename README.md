@@ -33,7 +33,10 @@ level page, matches case-insensitively, and prints a snippet around the first
 hit in each level. Output is plain text, and every command that makes
 sense as data has a `--json` form. Output goes to stdout by default. `--pager`
 uses `$PAGER`, or less when it is unset, and `--slow` prints at 1200 characters
-per minute. The two flags are mutually exclusive.
+per minute. The two flags are mutually exclusive. `--speak` reads `info`,
+`level`, `walkthrough`, `page`, and `rules` aloud through a local Piper voice
+(`en_GB-jenny_dioco-medium` by default); it cannot be combined with `--pager`,
+`--slow`, `--links`, or `--json`.
 
 ## Usage
 
@@ -53,12 +56,13 @@ Commands:
   cache        Inspect or manage the local page cache
 
 Options:
-      --offline       Use only locally cached pages
+      --offline       Use only locally cached pages; never touch the network
       --refresh       Re-download pages instead of using the cache
       --links         Show link URLs after link text
   -w, --width <COLS>  Wrap output at COLS columns (0 disables wrapping)
       --pager         Page output through $PAGER, or less
       --slow          Print output at 1200 characters per minute
+      --speak         Read the text aloud with Piper
   -h, --help          Print help
   -V, --version       Print version
 ```
@@ -66,6 +70,7 @@ Options:
 ```bash
 otw games
 otw level bandit 3
+otw level bandit 3 --speak
 otw walkthrough bandit 3
 otw walkthrough bandit 3 --url
 printf 'password\n' | otw pass bandit 3 --password-stdin
@@ -78,7 +83,7 @@ otw cache fetch --all
 
 ## Config
 
-**Path:** `~/.config/otw/config.toml`
+`~/.config/otw/config.toml`
 
 ```toml
 # Output width in columns. 0 disables wrapping.
@@ -88,6 +93,8 @@ otw cache fetch --all
 ## Installation
 
 **Requirements:** Rust 1.88+, `git`, and a C toolchain for the TLS library.
+`--speak` also needs
+[Piper 1.9+ with an English voice](https://github.com/batusaribay/tools#speech-setup).
 
 ```bash
 cargo install --git https://github.com/batusaribay/otw.git --locked

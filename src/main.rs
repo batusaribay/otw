@@ -3,7 +3,6 @@ mod client;
 mod config;
 mod games;
 mod html;
-mod output;
 mod style;
 mod walkthrough;
 
@@ -23,6 +22,7 @@ use crate::html::{Link, RenderOpts, Section};
 use crate::style::{St, Style, visible_width};
 
 static MODE: OnceLock<output::Mode> = OnceLock::new();
+static SPEAK_TEXT: OnceLock<Mutex<String>> = OnceLock::new();
 
 #[derive(Debug)]
 struct UsageError(String);
@@ -65,6 +65,10 @@ struct Cli {
     /// Print output at 1200 characters per minute
     #[arg(long, global = true, conflicts_with_all = ["pager"])]
     slow: bool,
+
+    /// Read the text aloud with Piper
+    #[arg(long, global = true, conflicts_with_all = ["pager", "slow", "links"])]
+    speak: bool,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -292,6 +296,29 @@ fn main() {
         eprintln!("error: {error}");
         std::process::exit(2);
     }
+    if cli.speak {
+        if json_command {
+            eprintln!("error: --speak cannot be combined with --json");
+            std::process::exit(2);
+        }
+        if mode != output::Mode::Stdout {
+            eprintln!("error: --speak cannot be combined with --pager or --slow");
+            std::process::exit(2);
+        }
+        let supported = matches!(
+            &command,
+            Command::Info { .. }
+                | Command::Level { .. }
+                | Command::Walkthrough { url: false, .. }
+                | Command::Page { .. }
+                | Command::Rules { .. }
+        );
+        if !supported {
+            eprintln!("error: --speak works with info, level, walkthrough, page, and rules");
+            std::process::exit(2);
+        }
+        let _ = SPEAK_TEXT.set(Mutex::new(String::new()));
+    }
     // Wrap prose in every mode. When stdout is a pipe, terminal_size still
     // finds the size through stderr or stdin; without a terminal, use 100.
     let width = match cli.width.or(config.width) {
@@ -299,7 +326,7 @@ fn main() {
         None => style::terminal_width().clamp(20, 100),
     };
     let cfg = Cfg {
-        style: if mode.decorated() {
+        style: if mode.decorated() && !cli.speak {
             Style::new()
         } else {
             Style::PLAIN
@@ -319,6 +346,16 @@ fn main() {
             1
         };
         std::process::exit(code);
+    }
+    if SPEAK_TEXT.get().is_some() {
+        let text = SPEAK_TEXT
+            .get()
+            .and_then(|buffer| buffer.lock().ok().map(|text| text.clone()))
+            .unwrap_or_default();
+        if let Err(error) = speak::say(&joined_text(&text)) {
+            eprintln!("error: {error}");
+            std::process::exit(1);
+        }
     }
 }
 
@@ -458,6 +495,11 @@ fn run(command: Command, cfg: &Cfg) -> Result<()> {
 fn emit(text: &str) {
     let mode = MODE.get().copied().unwrap_or(output::Mode::Stdout);
     finish_output(output::write(text, mode));
+    if let Some(buffer) = SPEAK_TEXT.get()
+        && let Ok(mut spoken) = buffer.lock()
+    {
+        spoken.push_str(text);
+    }
 }
 
 fn emit_direct(text: &str) {
@@ -472,6 +514,42 @@ fn finish_output(result: io::Result<()>) {
         eprintln!("error: could not write output: {error}");
         std::process::exit(1);
     }
+}
+
+/// Rendered pages wrap to the terminal width. Joining the lines inside a
+/// paragraph keeps Piper from pausing at every visual break.
+fn joined_text(text: &str) -> String {
+    let mut out = String::new();
+    let mut current = String::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if !current.is_empty() {
+                out.push_str(&current);
+                out.push('\n');
+                current.clear();
+            }
+            out.push('\n');
+        } else if line.starts_with("  ") || line.starts_with('\t') {
+            if !current.is_empty() {
+                out.push_str(&current);
+                out.push('\n');
+                current.clear();
+            }
+            out.push_str(line);
+            out.push('\n');
+        } else {
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(trimmed);
+        }
+    }
+    if !current.is_empty() {
+        out.push_str(&current);
+        out.push('\n');
+    }
+    out
 }
 
 fn print_json<T: Serialize>(value: &T) -> Result<()> {
@@ -1923,6 +2001,14 @@ mod tests {
             Cli::try_parse_from(["otw", "pass", "bandit", "3", "secret", "--password-stdin"])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn speak_conflicts_with_other_output_modes_and_links() {
+        assert!(Cli::try_parse_from(["otw", "--speak", "info", "bandit"]).is_ok());
+        assert!(Cli::try_parse_from(["otw", "--speak", "--pager", "info", "bandit"]).is_err());
+        assert!(Cli::try_parse_from(["otw", "--speak", "--slow", "info", "bandit"]).is_err());
+        assert!(Cli::try_parse_from(["otw", "--speak", "--links", "info", "bandit"]).is_err());
     }
 
     #[test]
