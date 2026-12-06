@@ -1,12 +1,11 @@
 [package]
 name = "otw"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.88"
 description = "A Rust CLI for OverTheWire games"
 license = "MIT"
 repository = "https://github.com/batusaribay/otw"
-homepage = "https://github.com/batusaribay/otw"
 readme = "README.md"
 keywords = ["overthewire", "games", "cli", "security", "terminal"]
 categories = ["command-line-utilities"]
@@ -21,6 +20,7 @@ clap = { version = "4.5", features = ["derive"] }
 dirs = "7"
 ego-tree = "0.11"
 output = { git = "https://github.com/batusaribay/tools" }
+theme = { git = "https://github.com/batusaribay/tools" }
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "gzip"] }
 rpassword = "7"

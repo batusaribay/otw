@@ -68,7 +68,9 @@ impl Credentials {
 }
 
 pub fn load() -> Result<Config> {
-    let path = config_path();
+    let Some(path) = config_path() else {
+        return Ok(Config::default());
+    };
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -82,7 +84,9 @@ pub fn load() -> Result<Config> {
 }
 
 pub fn load_credentials() -> Result<Credentials> {
-    let path = credentials_path();
+    let Some(path) = credentials_path() else {
+        return Ok(Credentials::default());
+    };
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -96,11 +100,13 @@ pub fn load_credentials() -> Result<Credentials> {
 }
 
 pub fn save_credentials(credentials: &Credentials) -> Result<()> {
-    let path = credentials_path();
+    let path = credentials_path().ok_or_else(|| {
+        anyhow::anyhow!("cannot locate a config directory; set HOME or XDG_CONFIG_HOME")
+    })?;
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+        .ok_or_else(|| anyhow::anyhow!("credentials path has no parent directory"))?;
     fs::create_dir_all(parent).with_context(|| format!("could not create {}", parent.display()))?;
     #[cfg(unix)]
     {
@@ -150,18 +156,20 @@ pub fn save_credentials(credentials: &Credentials) -> Result<()> {
     Ok(())
 }
 
-pub fn config_path() -> PathBuf {
-    config_home()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("otw")
-        .join("config.toml")
+pub fn config_path() -> Option<PathBuf> {
+    config_home().map(|home| config_path_in(&home))
 }
 
-pub fn credentials_path() -> PathBuf {
-    config_home()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("otw")
-        .join("credentials.toml")
+pub fn credentials_path() -> Option<PathBuf> {
+    config_home().map(|home| credentials_path_in(&home))
+}
+
+fn config_path_in(home: &Path) -> PathBuf {
+    home.join("otw").join("config.toml")
+}
+
+fn credentials_path_in(home: &Path) -> PathBuf {
+    home.join("otw").join("credentials.toml")
 }
 
 fn config_home() -> Option<PathBuf> {
@@ -198,8 +206,12 @@ mod tests {
 
     #[test]
     fn locates_the_standard_config_path() {
-        assert!(config_path().ends_with("otw/config.toml"));
-        assert!(credentials_path().ends_with("otw/credentials.toml"));
+        let home = Path::new("/home/me");
+        assert_eq!(config_path_in(home), Path::new("/home/me/otw/config.toml"));
+        assert_eq!(
+            credentials_path_in(home),
+            Path::new("/home/me/otw/credentials.toml")
+        );
     }
 
     #[test]

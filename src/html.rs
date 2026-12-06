@@ -103,7 +103,7 @@ pub fn render_page(html: &str, opts: &RenderOpts) -> String {
     let mut renderer = Renderer::new(opts);
     renderer.render_element(main);
     let rendered = renderer.finish();
-    if opts.style.ansi {
+    if opts.style.enabled() {
         rendered
     } else {
         clean_controls(&rendered)
@@ -124,7 +124,7 @@ pub fn render_article(html: &str, opts: &RenderOpts) -> String {
     let mut renderer = Renderer::new(opts);
     renderer.render_element(root);
     let rendered = renderer.finish();
-    if opts.style.ansi {
+    if opts.style.enabled() {
         rendered
     } else {
         clean_controls(&rendered)
@@ -378,7 +378,7 @@ impl Renderer {
                 self.blank();
                 match level {
                     1 => {
-                        restyle(&mut tokens, St::Accent);
+                        restyle(&mut tokens, St::Heading);
                         self.write_tokens(&tokens, 0, None);
                     }
                     2 => {
@@ -416,7 +416,7 @@ impl Renderer {
                         .collect();
                     if !alt.is_empty() {
                         self.blank();
-                        self.line(&self.style.paint(St::Dim, &format!("[image: {alt}]")));
+                        self.line(&self.style.paint(St::Muted, &format!("[image: {alt}]")));
                     }
                 }
             }
@@ -549,7 +549,7 @@ impl Renderer {
                             && !label.is_empty()
                             && !label.eq_ignore_ascii_case(&href)
                         {
-                            tokens.push(word(format!("<{href}>"), St::Dim));
+                            tokens.push(word(format!("<{href}>"), St::Muted));
                             *pending_space = true;
                         }
                     }
@@ -561,7 +561,7 @@ impl Renderer {
                                 .filter(|character| !character.is_control())
                                 .collect();
                             if !alt.is_empty() {
-                                tokens.push(word(format!("[{alt}]"), St::Dim));
+                                tokens.push(word(format!("[{alt}]"), St::Muted));
                                 *pending_space = false;
                             }
                         }
@@ -682,7 +682,7 @@ impl Renderer {
             } else {
                 "- ".to_string()
             };
-            let marker_style = St::Dim;
+            let marker_style = St::Muted;
             number += 1;
 
             if !tokens.is_empty() {
@@ -874,7 +874,7 @@ mod tests {
             html,
             &RenderOpts {
                 width: 80,
-                style: Style { ansi: true },
+                style: Style::new(true),
                 links: false,
             },
         );

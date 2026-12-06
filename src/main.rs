@@ -62,16 +62,16 @@ struct Cli {
     #[arg(long, global = true, conflicts_with = "width")]
     no_wrap: bool,
 
-    /// Page output through $PAGER, or less
-    #[arg(long, global = true, conflicts_with_all = ["slow"])]
-    pager: bool,
+    /// Print to stdout instead of opening the pager
+    #[arg(long, global = true)]
+    no_pager: bool,
 
     /// Print output at 1200 characters per minute
-    #[arg(long, global = true, conflicts_with_all = ["pager"])]
+    #[arg(long, global = true)]
     slow: bool,
 
     /// Read the text aloud with Piper
-    #[arg(long, global = true, conflicts_with_all = ["pager", "slow", "links"])]
+    #[arg(long, global = true, conflicts_with_all = ["slow", "links"])]
     speak: bool,
 
     #[command(subcommand)]
@@ -270,8 +270,8 @@ fn main() {
         std::process::exit(2);
     }
     let json_command = command_is_json(&command);
-    if json_command && (cli.pager || cli.slow) {
-        eprintln!("error: --pager and --slow cannot be combined with --json");
+    if json_command && cli.slow {
+        eprintln!("error: --slow cannot be combined with --json");
         std::process::exit(2);
     }
 
@@ -289,24 +289,11 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let mode = match output::Mode::resolve(cli.pager, cli.slow) {
-        Ok(mode) => mode,
-        Err(error) => {
-            eprintln!("error: {error}");
-            std::process::exit(2);
-        }
-    };
-    if !json_command && let Err(error) = output::require_terminal(mode) {
-        eprintln!("error: {error}");
-        std::process::exit(2);
-    }
+    // Speaking and paging compete for the terminal, so speech keeps stdout plain.
+    let mode = output::Mode::resolve(cli.no_pager || cli.speak, cli.slow);
     if cli.speak {
         if json_command {
             eprintln!("error: --speak cannot be combined with --json");
-            std::process::exit(2);
-        }
-        if mode != output::Mode::Stdout {
-            eprintln!("error: --speak cannot be combined with --pager or --slow");
             std::process::exit(2);
         }
         let supported = matches!(
@@ -335,7 +322,7 @@ fn main() {
     };
     let cfg = Cfg {
         style: if mode.decorated() && !cli.speak {
-            Style::new()
+            Style::auto()
         } else {
             Style::PLAIN
         },
@@ -569,10 +556,10 @@ fn print_json<T: Serialize>(value: &T) -> Result<()> {
 fn footer_row(cfg: &Cfg, label: &str, value: &str) -> String {
     let padded = format!("{label:<9}");
     if cfg.width == 0 || 10 + visible_width(value) <= cfg.width {
-        return format!("{} {value}\n", cfg.style.paint(St::Dim, &padded));
+        return format!("{} {value}\n", cfg.style.paint(St::Muted, &padded));
     }
     let mut out = String::new();
-    out.push_str(&cfg.style.paint(St::Dim, label.trim()));
+    out.push_str(&cfg.style.paint(St::Muted, label.trim()));
     out.push('\n');
     for line in wrap_text(value, cfg.width.saturating_sub(2)) {
         out.push_str("  ");
@@ -689,7 +676,7 @@ fn cmd_games(games: &[Game], cfg: &Cfg, json: bool) -> Result<()> {
                 game.name,
                 game.levels_label(),
                 game.blurb,
-                cfg.style.paint(St::Dim, &game.where_label())
+                cfg.style.paint(St::Muted, &game.where_label())
             ));
         }
         out.push('\n');
@@ -929,15 +916,15 @@ fn show_level(
         .unwrap_or_else(|| "Starting point".to_string());
 
     let mut out = String::new();
-    out.push_str(&cfg.style.paint(St::Accent, &game.name));
-    out.push_str(&cfg.style.paint(St::Dim, " · "));
+    out.push_str(&cfg.style.paint(St::Heading, &game.name));
+    out.push_str(&cfg.style.paint(St::Muted, " · "));
     if include_start {
         out.push_str(&cfg.style.paint(St::Bold, &game.level_title(0)));
     } else {
         out.push_str(&cfg.style.paint(St::Bold, &title));
     }
     out.push('\n');
-    out.push_str(&cfg.style.paint(St::Dim, &read_as));
+    out.push_str(&cfg.style.paint(St::Muted, &read_as));
     out.push_str("\n\n");
     if let Some(start) = &start {
         out.push_str(&section_heading(cfg, "Start here"));
@@ -1072,24 +1059,24 @@ fn cmd_walkthrough(
         });
     }
 
-    let body = if cfg.style.ansi {
+    let body = if cfg.style.enabled() {
         html::render_article(&raw, &cfg.render_opts())
     } else {
         text
     };
     let credit = format!("walkthrough by MayADevBe · {url}");
     let mut out = String::new();
-    out.push_str(&cfg.style.paint(St::Accent, &game.name));
-    out.push_str(&cfg.style.paint(St::Dim, " · "));
+    out.push_str(&cfg.style.paint(St::Heading, &game.name));
+    out.push_str(&cfg.style.paint(St::Muted, " · "));
     out.push_str(&cfg.style.paint(St::Bold, &title));
     out.push('\n');
     if cfg.width == 0 || visible_width(&credit) <= cfg.width {
-        out.push_str(&cfg.style.paint(St::Dim, &credit));
+        out.push_str(&cfg.style.paint(St::Muted, &credit));
         out.push('\n');
     } else {
-        out.push_str(&cfg.style.paint(St::Dim, "walkthrough by MayADevBe"));
+        out.push_str(&cfg.style.paint(St::Muted, "walkthrough by MayADevBe"));
         out.push('\n');
-        out.push_str(&cfg.style.paint(St::Dim, &url));
+        out.push_str(&cfg.style.paint(St::Muted, &url));
         out.push('\n');
     }
     out.push('\n');
@@ -1254,7 +1241,7 @@ fn cmd_start(cfg: &Cfg, json: bool) -> Result<()> {
     out.push_str(&cfg.style.paint(St::Bold, "Suggested order"));
     out.push('\n');
     out.push_str(&cfg.style.paint(
-        St::Dim,
+        St::Muted,
         "Start at the beginning and move on when you feel comfortable.",
     ));
     out.push_str("\n\n");
@@ -1263,8 +1250,8 @@ fn cmd_start(cfg: &Cfg, json: bool) -> Result<()> {
         let number = format!("{}.", index + 1);
         let prefix = format!(
             "  {}  {:<10} ",
-            cfg.style.paint(St::Dim, &number),
-            cfg.style.paint(St::Accent, game),
+            cfg.style.paint(St::Muted, &number),
+            cfg.style.paint(St::Heading, game),
         );
         let indent = 2 + visible_width(&number) + 2 + game.len().max(10) + 1;
         let lines = if cfg.width == 0 {
@@ -1527,7 +1514,7 @@ fn cmd_search(
             if current_game != usize::MAX {
                 out.push('\n');
             }
-            out.push_str(&cfg.style.paint(St::Accent, &games[hit.game].name));
+            out.push_str(&cfg.style.paint(St::Heading, &games[hit.game].name));
             out.push('\n');
             current_game = hit.game;
         }
@@ -1551,7 +1538,7 @@ fn cmd_search(
         out.push_str(&format!(
             "\n{}\n",
             cfg.style.paint(
-                St::Dim,
+                St::Muted,
                 &format!("showing {} of {found_count} matches", hits.len())
             )
         ));
@@ -2014,7 +2001,7 @@ mod tests {
     #[test]
     fn speak_conflicts_with_other_output_modes_and_links() {
         assert!(Cli::try_parse_from(["otw", "--speak", "info", "bandit"]).is_ok());
-        assert!(Cli::try_parse_from(["otw", "--speak", "--pager", "info", "bandit"]).is_err());
+        assert!(Cli::try_parse_from(["otw", "--speak", "--no-pager", "info", "bandit"]).is_ok());
         assert!(Cli::try_parse_from(["otw", "--speak", "--slow", "info", "bandit"]).is_err());
         assert!(Cli::try_parse_from(["otw", "--speak", "--links", "info", "bandit"]).is_err());
     }
@@ -2097,8 +2084,8 @@ mod tests {
     }
 
     #[test]
-    fn output_modes_conflict() {
-        assert!(Cli::try_parse_from(["otw", "--pager", "--slow", "games"]).is_err());
+    fn no_pager_and_slow_are_compatible() {
+        assert!(Cli::try_parse_from(["otw", "--no-pager", "--slow", "games"]).is_ok());
         assert!(Cli::try_parse_from(["otw", "--slow", "games"]).is_ok());
         assert!(Cli::try_parse_from(["otw", "games"]).is_ok());
     }

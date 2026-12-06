@@ -1030,7 +1030,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "otw"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1045,14 +1045,15 @@ dependencies = [
  "serde_json",
  "speak",
  "terminal_size",
+ "theme",
  "toml",
  "unicode-width",
 ]
 
 [[package]]
 name = "output"
-version = "0.1.1"
-source = "git+https://github.com/batusaribay/tools#66273be14acf5405e5e677881400eee2dfbb5581"
+version = "0.2.0"
+source = "git+https://github.com/batusaribay/tools#07fdf7b9f9c4544267d30c5a383f2889a9e08058"
 
 [[package]]
 name = "parking_lot"
@@ -1702,8 +1703,8 @@ dependencies = [
 
 [[package]]
 name = "speak"
-version = "0.1.0"
-source = "git+https://github.com/batusaribay/tools#66273be14acf5405e5e677881400eee2dfbb5581"
+version = "0.1.1"
+source = "git+https://github.com/batusaribay/tools#07fdf7b9f9c4544267d30c5a383f2889a9e08058"
 dependencies = [
  "ctrlc",
  "nix",
@@ -1814,6 +1815,11 @@ dependencies = [
  "rustix",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "theme"
+version = "0.1.0"
+source = "git+https://github.com/batusaribay/tools#07fdf7b9f9c4544267d30c5a383f2889a9e08058"
 
 [[package]]
 name = "thiserror"

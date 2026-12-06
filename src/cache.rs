@@ -62,17 +62,27 @@ impl Cache {
 
     pub fn read_any(&self, rel: &str) -> Option<String> {
         let path = self.path(rel)?;
+        let path = self.resolved(&path)?;
         fs::read_to_string(path).ok()
     }
 
     pub fn read_fresh(&self, rel: &str, ttl: Duration) -> Option<String> {
         let path = self.path(rel)?;
+        let path = self.resolved(&path)?;
         let modified = fs::metadata(&path).ok()?.modified().ok()?;
         let age = SystemTime::now().duration_since(modified).ok()?;
         if age > ttl {
             return None;
         }
         fs::read_to_string(path).ok()
+    }
+
+    /// A cache entry must resolve inside the cache root, so a planted symlink
+    /// cannot make the reader render an arbitrary local file.
+    fn resolved(&self, path: &Path) -> Option<PathBuf> {
+        let root = self.root.canonicalize().ok()?;
+        let path = path.canonicalize().ok()?;
+        path.starts_with(&root).then_some(path)
     }
 
     pub fn write(&self, rel: &str, body: &str) -> Result<()> {
@@ -234,6 +244,8 @@ mod tests {
         let stats = cache.stats().unwrap();
         assert_eq!(stats.files, 1);
         assert_eq!(stats.bytes, 4);
+        assert_eq!(cache.read_any("page.html").as_deref(), Some("page"));
+        assert_eq!(cache.read_any("escape/secret"), None);
 
         fs::remove_dir_all(root).unwrap();
         fs::remove_dir_all(outside).unwrap();
