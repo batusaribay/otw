@@ -35,7 +35,7 @@ impl std::fmt::Display for UsageError {
 
 impl std::error::Error for UsageError {}
 
-fn usage(message: impl Into<String>) -> anyhow::Error {
+pub(crate) fn usage(message: impl Into<String>) -> anyhow::Error {
     anyhow::Error::new(UsageError(message.into()))
 }
 
@@ -310,16 +310,7 @@ fn main() {
         }
         let _ = SPEAK_TEXT.set(Mutex::new(String::new()));
     }
-    // Wrap prose in every mode. When stdout is a pipe, terminal_size still
-    // finds the size through stderr or stdin; without a terminal, use 100.
-    let width = if cli.no_wrap || config.wrap == Some(false) {
-        0
-    } else {
-        match cli.width.or(config.width) {
-            Some(width) => width,
-            None => style::terminal_width().clamp(20, 100),
-        }
-    };
+    let width = resolve_width(cli.no_wrap, cli.width, &config);
     let cfg = Cfg {
         style: if mode.decorated() && !cli.speak {
             Style::auto()
@@ -567,6 +558,24 @@ fn footer_row(cfg: &Cfg, label: &str, value: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// An explicit `--width` is a request for wrapping even when the config turns
+/// wrapping off, so the command line wins over both config keys.
+fn resolve_width(no_wrap: bool, cli_width: Option<usize>, config: &config::Config) -> usize {
+    if no_wrap {
+        return 0;
+    }
+    if let Some(width) = cli_width {
+        return width;
+    }
+    if config.wrap == Some(false) {
+        return 0;
+    }
+    match config.width {
+        Some(width) => width,
+        None => style::terminal_width().clamp(20, 100),
+    }
 }
 
 /// Wrap plain text to a visible width, keeping words whole.
@@ -1101,14 +1110,14 @@ fn cmd_pass(
         .iter()
         .find(|meta| meta.key == key)
         .ok_or_else(|| {
-            anyhow!(
+            usage(format!(
                 "unknown game '{name}'\navailable games: {}",
                 games::META
                     .iter()
                     .map(|meta| meta.key)
                     .collect::<Vec<_>>()
                     .join(", ")
-            )
+            ))
         })?;
     let mut credentials = config::load_credentials()?;
 
@@ -1635,8 +1644,12 @@ fn expand_includes(client: &Client, html: &str, page_path: &str) -> String {
     out
 }
 
+fn page_path(path: &str) -> Result<String> {
+    client::normalize_path(path).map_err(|error| usage(format!("{error:#}")))
+}
+
 fn cmd_page(client: &Client, path: &str, cfg: &Cfg, json: bool) -> Result<()> {
-    let path = client::normalize_path(path)?;
+    let path = page_path(path)?;
     let raw = client
         .get(&path, PAGE_TTL)
         .with_context(|| format!("loading /{path}"))?;
@@ -2014,6 +2027,15 @@ mod tests {
     }
 
     #[test]
+    fn invalid_page_paths_are_usage_errors() {
+        assert_eq!(page_path("/rules/").unwrap(), "rules/");
+        let error = page_path("../rules/").unwrap_err();
+        assert!(error.downcast_ref::<UsageError>().is_some());
+        let error = page_path("https://example.org/rules/").unwrap_err();
+        assert!(error.downcast_ref::<UsageError>().is_some());
+    }
+
+    #[test]
     fn empty_queries_and_missing_fetch_arguments_are_usage_errors() {
         for command in [
             Command::Search {
@@ -2065,6 +2087,25 @@ mod tests {
             vec!["one two", "three", "four"]
         );
         assert!(wrap_text("", 80).is_empty());
+    }
+
+    #[test]
+    fn explicit_width_beats_disabled_wrapping_in_config() {
+        let config = config::Config {
+            width: Some(100),
+            wrap: Some(false),
+        };
+        assert_eq!(resolve_width(false, Some(60), &config), 60);
+        assert_eq!(resolve_width(false, None, &config), 0);
+        assert_eq!(resolve_width(false, Some(0), &config), 0);
+        assert_eq!(resolve_width(true, Some(60), &config), 0);
+
+        let config = config::Config {
+            width: Some(100),
+            wrap: None,
+        };
+        assert_eq!(resolve_width(false, None, &config), 100);
+        assert_eq!(resolve_width(false, Some(50), &config), 50);
     }
 
     #[test]

@@ -211,14 +211,14 @@ impl Game {
     pub fn find<'a>(games: &'a [Game], name: &str) -> Result<&'a Game> {
         let key = name.trim().to_ascii_lowercase();
         games.iter().find(|game| game.key == key).ok_or_else(|| {
-            anyhow::anyhow!(
+            crate::usage(format!(
                 "unknown game '{name}'\navailable games: {}",
                 games
                     .iter()
                     .map(|game| game.key.as_str())
                     .collect::<Vec<_>>()
                     .join(", ")
-            )
+            ))
         })
     }
 
@@ -540,6 +540,14 @@ mod tests {
         assert!(empty.level_range().is_err());
         assert!(empty.task_page(0).is_err());
         assert_eq!(empty.levels_label(), "-");
+    }
+
+    #[test]
+    fn unknown_games_are_usage_errors() {
+        let games = vec![game("bandit", false, 34)];
+        let error = Game::find(&games, "nope").unwrap_err();
+        assert!(error.downcast_ref::<crate::UsageError>().is_some());
+        assert!(Game::find(&games, " Bandit ").is_ok());
     }
 
     #[test]
